@@ -419,7 +419,7 @@ export default function App() {
               <FaTags />{' '}
               {catalogState === 'memuat' && <>Memuat katalog dari database…</>}
               {catalogState === 'contoh' && <><b>Mode demo:</b> backend Supabase belum tersambung, katalog di bawah ini masih <b>data contoh</b>. Pasang env VITE_SUPABASE_URL &amp; VITE_SUPABASE_ANON_KEY di Vercel lalu Redeploy agar katalog resmi dari database tampil (panduan di README).</>}
-              {catalogState === 'database-kosong' && <><b>Katalog resmi belum diisi:</b> database sudah tersambung tapi belum ada produk aktif, jadi yang tampil masih <b>data contoh</b>. Admin bisa memasang barang lewat mode admin.</>}
+              {catalogState === 'database-kosong' && <><b>Katalog resmi belum diisi:</b> Belum ada produk aktif.</>}
               {catalogState === 'gagal' && <><b>Gagal memuat katalog dari database,</b> sementara yang tampil <b>data contoh</b>. Coba refresh halaman; bila tetap gagal, periksa env Supabase di Vercel dan skema database (README).</>}
             </div>
           )}
