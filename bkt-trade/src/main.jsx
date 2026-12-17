@@ -10,6 +10,7 @@ import {
 } from 'react-icons/fa';
 import './styles.css';
 import { supabase, backendReady } from './supabaseClient.js';
+import bktLogo from './assets/bkt-logo.png';
 
 /* ============================================================
    BKT Trade — marketplace barang industri
@@ -42,6 +43,7 @@ const WA_NUMBER = '6282218485849';
 //   dijaga Row Level Security di database);
 // - backend belum tersambung (mode demo) -> PIN di bawah ini sebagai fallback.
 // PIN hanya penghalang tampilan untuk mode demo, bukan keamanan sungguhan.
+const ADMIN_PIN = 'bkt2026';
 
 // Ubah baris tabel products (Supabase) menjadi bentuk produk yang dipakai UI.
 function mapProductRow(row) {
@@ -339,7 +341,7 @@ export default function App() {
       <header className="header">
         <div className="header-inner">
           <button className="logo" onClick={goHome} aria-label="BKT Trade — beranda">
-            <span className="logo-mark">BKT</span>
+            <img className="logo-img" src={bktLogo} alt="Logo resmi BKT — CV. Bhatara Kresna Tunggal" />
             <span className="logo-text">Trade<small>CV. Bhatara Kresna Tunggal</small></span>
           </button>
           <div className="search-wrap">
@@ -417,7 +419,7 @@ export default function App() {
               <FaTags />{' '}
               {catalogState === 'memuat' && <>Memuat katalog dari database…</>}
               {catalogState === 'contoh' && <><b>Mode demo:</b> backend Supabase belum tersambung, katalog di bawah ini masih <b>data contoh</b>. Pasang env VITE_SUPABASE_URL &amp; VITE_SUPABASE_ANON_KEY di Vercel lalu Redeploy agar katalog resmi dari database tampil (panduan di README).</>}
-              {catalogState === 'database-kosong' && <><b>Katalog resmi belum diisi:</b> database sudah tersambung tapi belum ada produk aktif, jadi yang tampil masih <b>data contoh</b>. Admin bisa memasang barang lewat mode admin.</>}
+              {catalogState === 'database-kosong' && <><b>Katalog resmi belum diisi:</b> database sudah tersambung tapi belum ada produk aktif, jadi yang tampil masih <b>data contoh</b>. Admin bisa memasang barang lewat mode admin (?admin=1).</>}
               {catalogState === 'gagal' && <><b>Gagal memuat katalog dari database,</b> sementara yang tampil <b>data contoh</b>. Coba refresh halaman; bila tetap gagal, periksa env Supabase di Vercel dan skema database (README).</>}
             </div>
           )}
@@ -528,7 +530,7 @@ export default function App() {
       <footer className="footer">
         <div className="footer-inner">
           <div>
-            <div className="logo footer-logo"><span className="logo-mark">BKT</span><span className="logo-text">Trade</span></div>
+            <div className="logo footer-logo"><img className="logo-img footer-logo-img" src={bktLogo} alt="Logo resmi BKT" /><span className="logo-text">Trade</span></div>
             <p>Marketplace barang industri CV. Bhatara Kresna Tunggal — instrument, electrical, engineering &amp; service sejak 2016.</p>
           </div>
           <div>
