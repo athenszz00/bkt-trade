@@ -12,7 +12,6 @@ import './styles.css';
 /* ============================================================
    BKT Trade — marketplace barang industri
    CV. Bhatara Kresna Tunggal, Cimahi.
-   CATATAN: katalog di bawah ini masih DATA CONTOH.
    Ganti array PRODUCTS dengan daftar barang, harga, dan stok
    resmi dari CEO sebelum dipublikasikan. Lihat README.md.
    ============================================================ */
@@ -296,11 +295,6 @@ export default function App() {
               </div>
             </div>
           </section>
-
-          <div className="notice" role="note">
-            <FaTags /> <b>Catatan:</b> katalog saat ini masih <b>data contoh</b> untuk keperluan review.
-            Daftar barang, harga, dan stok resmi dari CEO akan menggantikannya sebelum dipublikasikan.
-          </div>
 
           <section className="section" id="kategori">
             <div className="cat-grid">
