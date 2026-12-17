@@ -73,6 +73,9 @@ a:hover { text-decoration: underline; }
 }
 .header .icon-btn { color: var(--navy); }
 .header .icon-btn:hover { background: var(--blue-soft); }
+/* Bilah menu admin khusus HP/tablet: hanya dirender saat admin login,
+   dan hanya ditampilkan <=900px (di desktop tombol header yang dipakai). */
+.admin-mobile-bar { display: none; }
 .badge {
   position: absolute; top: 2px; right: 0; background: var(--amber); color: #231600;
   font-size: 0.68rem; font-weight: 800; min-width: 18px; height: 18px; border-radius: 999px;
@@ -337,6 +340,22 @@ a:hover { text-decoration: underline; }
 
 /* ---------- Responsif ---------- */
 @media (max-width: 900px) {
+  .sell-btn { display: none; }
+  .admin-mobile-bar {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    padding: 0 12px 10px; background: #fff;
+  }
+  .admin-mobile-bar button {
+    min-height: 52px; min-width: 0; padding: 7px 4px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    border: 2px solid #cfe2f2; border-radius: 12px; background: #f4f8fc;
+    color: var(--navy); font-size: 0.8rem; font-weight: 800; line-height: 1.15; text-align: center;
+  }
+  .admin-mobile-bar button svg { font-size: 1.05rem; flex: none; }
+  .admin-mobile-bar button span { overflow-wrap: break-word; }
+  .admin-mobile-bar button.active {
+    background: var(--green); border-color: var(--green); color: #fff;
+  }
   .hero-inner { grid-template-columns: 1fr; }
   .cat-grid { grid-template-columns: repeat(4, 1fr); }
   .detail-grid { grid-template-columns: 1fr; }
@@ -449,6 +468,8 @@ img, svg { max-width: 100%; }
 }
 
 @media (max-width: 380px) {
+  .admin-mobile-bar { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  .admin-mobile-bar button { font-size: 0.72rem; padding-left: 2px; padding-right: 2px; }
   /* HP kecil 360px & 320px */
   .grid { gap: 8px; }
   .card-name { font-size: 0.88rem; }

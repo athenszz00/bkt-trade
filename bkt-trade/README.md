@@ -22,6 +22,12 @@ login yang bisa melihatnya. Pembeli tidak perlu login sama sekali.
 
 Jadi aman deploy kapan pun: sebelum env terpasang, web tetap jalan seperti sebelumnya.
 
+**Akses admin di HP:** setelah login admin lewat `?admin=1`, di layar
+HP/tablet (≤900px) muncul bilah menu admin di bawah header dengan tiga
+tombol besar — **Jual Barang**, **Kelola Barang**, dan **Kelola Pesanan** —
+sama seperti tombol admin di desktop. Bilah ini hanya tampil untuk admin
+yang sudah login; pengunjung/pembeli tidak pernah melihatnya.
+
 ---
 
 ## Panduan menyambungkan backend Supabase (langkah demi langkah)
