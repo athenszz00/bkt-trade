@@ -42,7 +42,6 @@ const WA_NUMBER = '6282218485849';
 //   dijaga Row Level Security di database);
 // - backend belum tersambung (mode demo) -> PIN di bawah ini sebagai fallback.
 // PIN hanya penghalang tampilan untuk mode demo, bukan keamanan sungguhan.
-const ADMIN_PIN = 'bkt2026';
 
 // Ubah baris tabel products (Supabase) menjadi bentuk produk yang dipakai UI.
 function mapProductRow(row) {
