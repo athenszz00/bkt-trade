@@ -6,14 +6,20 @@ import {
   FaPaperPlane, FaHome, FaThLarge, FaClipboardList, FaUser, FaShieldAlt,
   FaTools, FaIndustry, FaFireAlt, FaCogs, FaHardHat, FaWrench, FaCheckCircle,
   FaChevronRight, FaWhatsapp, FaBoxOpen, FaTags,
+  FaSignOutAlt, FaCog, FaEye, FaEyeSlash, FaLock,
 } from 'react-icons/fa';
 import './styles.css';
+import { supabase, backendReady } from './supabaseClient.js';
 
 /* ============================================================
    BKT Trade — marketplace barang industri
    CV. Bhatara Kresna Tunggal, Cimahi.
-   Ganti array PRODUCTS dengan daftar barang, harga, dan stok
-   resmi dari CEO sebelum dipublikasikan. Lihat README.md.
+   Backend: Supabase (tabel products + bucket product-photos).
+   Bila env VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY terpasang,
+   katalog dimuat dari database dan admin login memakai email +
+   password Supabase Auth lewat ?admin=1. Bila env belum terpasang,
+   aplikasi jalan dalam mode demo/fallback: katalog contoh lokal
+   (array PRODUCTS di bawah) + mode admin PIN. Lihat README.md.
    ============================================================ */
 
 const CATEGORIES = [
@@ -30,11 +36,36 @@ const catLabel = (id) => CATEGORIES.find((c) => c.id === id)?.label || id;
 // Nomor WhatsApp resmi perusahaan.
 const WA_NUMBER = '6282218485849';
 
-// Mode admin rahasia untuk CEO/penjual: tombol & form "Jual Barang" disembunyikan
-// dari publik. Buka https://bkt-trade.vercel.app/?admin=1 lalu masukkan PIN ini.
-// Ganti PIN di sini bila perlu. Catatan: ini penghalang tampilan, bukan keamanan
-// sungguhan — keamanan asli butuh backend/login saat database sudah tersambung.
+// Mode admin untuk CEO/penjual: tombol & form "Jual Barang" disembunyikan
+// dari publik; pembeli tidak pernah login. Admin membuka ?admin=1 lalu:
+// - backend tersambung  -> login email + password Supabase Auth (keamanan asli,
+//   dijaga Row Level Security di database);
+// - backend belum tersambung (mode demo) -> PIN di bawah ini sebagai fallback.
+// PIN hanya penghalang tampilan untuk mode demo, bukan keamanan sungguhan.
 const ADMIN_PIN = 'bkt2026';
+
+// Ubah baris tabel products (Supabase) menjadi bentuk produk yang dipakai UI.
+function mapProductRow(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    cat: row.category,
+    price: Number(row.price),
+    oldPrice: row.old_price == null ? null : Number(row.old_price),
+    cond: row.condition || 'Baru',
+    stock: row.stock ?? 0,
+    rating: Number(row.rating ?? 5),
+    sold: row.sold ?? 0,
+    weight: Number(row.weight ?? 1),
+    flash: Boolean(row.flash),
+    variants: Array.isArray(row.variants) && row.variants.length ? row.variants : ['Standar'],
+    desc: row.description || '',
+    specs: Array.isArray(row.specs) ? row.specs : [],
+    photo: row.photo_url || '',
+    isActive: row.is_active !== false,
+    fromDb: true,
+  };
+}
 
 const PRODUCTS = [
   { id: 1, name: 'HART Communicator 475 Field Communicator (Unit + Charger)', cat: 'tools', price: 38500000, oldPrice: 45000000, cond: 'Bekas', stock: 2, rating: 4.9, sold: 7, weight: 2, flash: true, variants: ['Unit saja', 'Unit + Case', 'Unit + Case + Kabel'], desc: 'HART communicator untuk konfigurasi dan kalibrasi transmitter di lapangan. Baterai sehat, layar jernih, sudah termasuk charger dan kabel HART. Cocok untuk tim instrumentasi yang butuh unit cadangan siap pakai.', specs: [['Protokol', 'HART'], ['Kondisi', 'Bekas, fungsi normal'], ['Kelengkapan', 'Unit, charger, kabel'], ['Garansi toko', '7 hari cek fungsi']] },
@@ -140,7 +171,7 @@ function useCountdown() {
 
 export default function App() {
   const [products, setProducts] = useState(PRODUCTS);
-  const [view, setView] = useState('home'); // home | checkout | orders | sell
+  const [view, setView] = useState('home'); // home | checkout | orders | sell | manage | admin-login
   const [query, setQuery] = useState('');
   const [showSuggest, setShowSuggest] = useState(false);
   const [cat, setCat] = useState('semua');
@@ -157,9 +188,15 @@ export default function App() {
   const [orders, setOrders] = useState([]);
   const [toast, setToast] = useState('');
   const [showChat, setShowChat] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(() => {
+  const [pinAdmin, setPinAdmin] = useState(() => {
     try { return sessionStorage.getItem('bkt-admin') === '1'; } catch { return false; }
   });
+  // Sesi login admin Supabase Auth (hanya relevan bila backend tersambung).
+  const [session, setSession] = useState(null);
+  // Status katalog: 'contoh' (lokal/demo) | 'memuat' | 'database' |
+  // 'database-kosong' (tabel kosong, tampil contoh) | 'gagal' (gagal muat, tampil contoh)
+  const [catalogState, setCatalogState] = useState(backendReady ? 'memuat' : 'contoh');
+  const isAdmin = backendReady ? Boolean(session) : pinAdmin;
   const countdown = useCountdown();
   const toastTimer = useRef(null);
 
@@ -232,17 +269,59 @@ export default function App() {
     return () => { document.body.style.overflow = ''; };
   }, [anyOverlay]);
 
-  // Aktivasi mode admin lewat ?admin=1 + PIN (sekali per sesi browser).
+  // Muat katalog dari database (hanya produk aktif, terbaru dulu).
+  // Tabel kosong / gagal muat -> tetap tampil katalog contoh + banner penjelasan.
+  const loadProducts = async () => {
+    if (!backendReady) return;
+    const { data, error } = await supabase
+      .from('products')
+      .select('*')
+      .eq('is_active', true)
+      .order('created_at', { ascending: false });
+    if (error) { setCatalogState('gagal'); return; }
+    if (!data || data.length === 0) { setProducts(PRODUCTS); setCatalogState('database-kosong'); return; }
+    setProducts(data.map(mapProductRow));
+    setCatalogState('database');
+  };
+
+  useEffect(() => { loadProducts(); }, []);
+
+  // Pantau sesi login admin Supabase Auth.
+  useEffect(() => {
+    if (!backendReady) return;
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+    });
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  const logoutAdmin = async () => {
+    if (backendReady) await supabase.auth.signOut();
+    try { sessionStorage.removeItem('bkt-admin'); } catch {}
+    setPinAdmin(false);
+    goHome();
+    notify('Sudah keluar dari mode admin');
+  };
+
+  // Aktivasi mode admin lewat ?admin=1:
+  // backend tersambung -> form login email+password; belum -> PIN demo.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('admin') === '1') {
       window.history.replaceState({}, '', window.location.pathname);
-      if (!isAdmin) {
-        const pin = window.prompt('Mode admin BKT Trade — masukkan PIN:');
+      if (backendReady) {
+        // Login asli Supabase Auth; bila sudah ada sesi, langsung mode admin.
+        supabase.auth.getSession().then(({ data }) => {
+          if (data.session) notify('Mode admin aktif — tombol Jual Barang tampil');
+          else { setView('admin-login'); window.scrollTo({ top: 0 }); }
+        });
+      } else if (!pinAdmin) {
+        const pin = window.prompt('Mode admin BKT Trade (demo, backend belum tersambung) — masukkan PIN:');
         if (pin === ADMIN_PIN) {
           try { sessionStorage.setItem('bkt-admin', '1'); } catch {}
-          setIsAdmin(true);
-          notify('Mode admin aktif — tombol Jual Barang tampil');
+          setPinAdmin(true);
+          notify('Mode admin demo aktif — tombol Jual Barang tampil');
         } else if (pin !== null) {
           notify('PIN salah, mode admin tidak aktif');
         }
@@ -292,9 +371,17 @@ export default function App() {
               <FaShoppingCart />{cartCount > 0 && <span className="badge">{cartCount}</span>}
             </button>
             {isAdmin && (
-              <button className="btn btn-green sell-btn" onClick={() => { setView('sell'); window.scrollTo({ top: 0 }); }}>
-                <FaStore /> Jual Barang
-              </button>
+              <>
+                <button className="btn btn-green sell-btn" onClick={() => { setView('sell'); window.scrollTo({ top: 0 }); }}>
+                  <FaStore /> Jual Barang
+                </button>
+                <button className="btn btn-outline sell-btn" onClick={() => { setView('manage'); window.scrollTo({ top: 0 }); }}>
+                  <FaCog /> Kelola
+                </button>
+                <button className="icon-btn" onClick={logoutAdmin} aria-label="Keluar admin" title="Keluar admin">
+                  <FaSignOutAlt />
+                </button>
+              </>
             )}
           </nav>
         </div>
@@ -325,6 +412,16 @@ export default function App() {
               </div>
             </div>
           </section>
+
+          {catalogState !== 'database' && (
+            <div className="notice" role="note">
+              <FaTags />{' '}
+              {catalogState === 'memuat' && <>Memuat katalog dari database…</>}
+              {catalogState === 'contoh' && <><b>Mode demo:</b> backend Supabase belum tersambung, katalog di bawah ini masih <b>data contoh</b>. Pasang env VITE_SUPABASE_URL &amp; VITE_SUPABASE_ANON_KEY di Vercel lalu Redeploy agar katalog resmi dari database tampil (panduan di README).</>}
+              {catalogState === 'database-kosong' && <><b>Katalog resmi belum diisi:</b> database sudah tersambung tapi belum ada produk aktif, jadi yang tampil masih <b>data contoh</b>. Admin bisa memasang barang lewat mode admin (?admin=1).</>}
+              {catalogState === 'gagal' && <><b>Gagal memuat katalog dari database,</b> sementara yang tampil <b>data contoh</b>. Coba refresh halaman; bila tetap gagal, periksa env Supabase di Vercel dan skema database (README).</>}
+            </div>
+          )}
 
           <section className="section" id="kategori">
             <div className="cat-grid">
@@ -402,12 +499,31 @@ export default function App() {
         <Orders orders={orders} setOrders={setOrders} onShop={goHome} notify={notify} />
       )}
 
-      {view === 'sell' && isAdmin && (
-        <SellForm onBack={goHome} onPublish={(p) => {
-          setProducts((list) => [p, ...list]);
-          notify('Barang Anda berhasil dipasang dan tampil di katalog');
+      {view === 'admin-login' && backendReady && !session && (
+        <AdminLogin onBack={goHome} onDone={() => {
+          notify('Login admin berhasil — tombol Jual Barang tampil');
           goHome();
         }} />
+      )}
+
+      {view === 'sell' && isAdmin && (
+        <SellForm onBack={goHome} notify={notify} onPublish={async (p) => {
+          if (backendReady) {
+            // Barang sudah tersimpan di database oleh SellForm; muat ulang
+            // katalog agar langsung tayang untuk semua pengunjung.
+            await loadProducts();
+            notify('Barang berhasil dipublish dan sudah tayang di katalog untuk semua pengunjung');
+          } else {
+            setProducts((list) => [p, ...list]);
+            notify('Mode demo: barang tampil di katalog browser ini saja (backend belum tersambung)');
+          }
+          goHome();
+        }} />
+      )}
+
+      {view === 'manage' && isAdmin && (
+        <ManageProducts onBack={goHome} notify={notify} onChanged={loadProducts}
+          localProducts={products} setLocalProducts={setProducts} />
       )}
 
       <footer className="footer">
@@ -426,9 +542,11 @@ export default function App() {
             <button className="footer-link" onClick={() => setShowChat(true)}>Chat admin</button>
             <button className="footer-link" onClick={() => { setView('orders'); window.scrollTo({ top: 0 }); }}>Pesanan saya</button>
             {isAdmin && <button className="footer-link" onClick={() => { setView('sell'); window.scrollTo({ top: 0 }); }}>Jual barang (admin)</button>}
+            {isAdmin && <button className="footer-link" onClick={() => { setView('manage'); window.scrollTo({ top: 0 }); }}>Kelola barang (admin)</button>}
+            {isAdmin && <button className="footer-link" onClick={logoutAdmin}>Keluar admin</button>}
           </div>
         </div>
-        <p className="copyright">© {new Date().getFullYear()} CV. Bhatara Kresna Tunggal. Katalog contoh — harga &amp; stok resmi menyusul.</p>
+        <p className="copyright">© {new Date().getFullYear()} CV. Bhatara Kresna Tunggal.{catalogState !== 'database' ? ' Katalog contoh — harga & stok resmi menyusul.' : ''}</p>
       </footer>
 
       <nav className="bottom-nav" aria-label="Navigasi bawah">
@@ -686,7 +804,7 @@ function Checkout({ cart, byId, subtotal, weight, voucherDiscount, appliedVouche
           </div>
           <button type="submit" className="btn btn-green btn-block btn-lg">Buat Pesanan</button>
           <button type="button" className="btn btn-outline btn-block" onClick={onBack}>Kembali belanja</button>
-          <p className="muted small">Demo: pesanan tersimpan di halaman ini saja, belum terhubung ke pembayaran asli.</p>
+          <p className="muted small">Setelah pesanan dibuat, konfirmasikan ke admin lewat WhatsApp resmi agar segera diproses. Pembayaran asli belum terhubung ke payment gateway.</p>
         </div>
       </form>
     </main>
@@ -731,38 +849,152 @@ function Orders({ orders, setOrders, onShop, notify }) {
   );
 }
 
-function SellForm({ onBack, onPublish }) {
-  const [form, setForm] = useState({ name: '', cat: 'instrumentasi', price: '', stock: '1', cond: 'Baru', desc: '' });
-  const [photo, setPhoto] = useState('');
+function AdminLogin({ onBack, onDone }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    const { error: err } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    setBusy(false);
+    if (err) {
+      setError('Login gagal. Periksa email dan password admin, lalu coba lagi. '
+        + 'Akun admin dibuat di dashboard Supabase: Authentication → Users → Add user.');
+      return;
+    }
+    onDone();
+  };
+
+  return (
+    <main className="section narrow">
+      <h2><FaLock /> Login Admin</h2>
+      <p className="muted">Khusus CEO/admin CV. Bhatara Kresna Tunggal. Pembeli tidak perlu login.</p>
+      <form className="panel form" onSubmit={submit}>
+        <label>Email admin *
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+            placeholder="admin@perusahaan.id" autoComplete="username" required />
+        </label>
+        <label>Password *
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+            placeholder="Password admin" autoComplete="current-password" required />
+        </label>
+        {error && <p className="error">{error}</p>}
+        <button type="submit" className="btn btn-green btn-block btn-lg" disabled={busy}>
+          {busy ? 'Memeriksa…' : 'Masuk sebagai Admin'}
+        </button>
+        <button type="button" className="btn btn-outline btn-block" onClick={onBack}>Kembali ke katalog</button>
+      </form>
+    </main>
+  );
+}
+
+function SellForm({ onBack, onPublish, notify }) {
+  const [form, setForm] = useState({
+    name: '', cat: 'instrumentasi', price: '', oldPrice: '', stock: '1',
+    cond: 'Baru', weight: '1', variants: '', flash: false, desc: '',
+  });
+  const [photo, setPhoto] = useState('');       // pratinjau lokal (data URL)
+  const [photoFile, setPhotoFile] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   const onPhoto = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setPhotoFile(file);
     const reader = new FileReader();
     reader.onload = () => setPhoto(String(reader.result));
     reader.readAsDataURL(file);
   };
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    setError('');
     const price = Number(form.price);
+    const oldPrice = form.oldPrice ? Number(form.oldPrice) : null;
     const stock = Number(form.stock);
-    if (!form.name.trim() || !(price > 0) || !(stock > 0)) { setError('Nama barang, harga, dan stok wajib diisi dengan benar.'); return; }
-    onPublish({
-      id: Date.now(), name: form.name.trim(), cat: form.cat, price, oldPrice: null,
-      cond: form.cond, stock, rating: 5.0, sold: 0, weight: 1, flash: false,
-      variants: ['Standar'], photo,
-      desc: form.desc.trim() || 'Barang titipan penjual di BKT Trade. Hubungi admin untuk detail kondisi dan kelengkapan.',
-      specs: [['Kondisi', form.cond], ['Kategori', catLabel(form.cat)], ['Lokasi', 'Cimahi']],
-    });
+    const weight = Number(form.weight) || 1;
+    if (!form.name.trim() || !(price > 0) || !(stock > 0)) {
+      setError('Nama barang, harga, dan stok wajib diisi dengan benar.');
+      return;
+    }
+    if (oldPrice != null && !(oldPrice > price)) {
+      setError('Harga coret harus lebih besar dari harga jual, atau kosongkan.');
+      return;
+    }
+    const variants = form.variants.split(',').map((v) => v.trim()).filter(Boolean);
+    const desc = form.desc.trim()
+      || 'Barang dari CV. Bhatara Kresna Tunggal. Hubungi admin untuk detail kondisi dan kelengkapan.';
+    const specs = [['Kondisi', form.cond], ['Kategori', catLabel(form.cat)], ['Lokasi', 'Cimahi']];
+
+    // Mode demo (backend belum tersambung): perilaku lama, tampil lokal saja.
+    if (!backendReady) {
+      onPublish({
+        id: Date.now(), name: form.name.trim(), cat: form.cat, price, oldPrice,
+        cond: form.cond, stock, rating: 5.0, sold: 0, weight, flash: form.flash,
+        variants: variants.length ? variants : ['Standar'], photo, desc, specs,
+      });
+      return;
+    }
+
+    // Backend tersambung: upload foto (bila ada) lalu simpan ke tabel products.
+    setBusy(true);
+    try {
+      let photoUrl = null;
+      if (photoFile) {
+        const ext = (photoFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+        const path = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const { error: upErr } = await supabase.storage
+          .from('product-photos')
+          .upload(path, photoFile, { cacheControl: '3600', upsert: false });
+        if (upErr) throw new Error('Upload foto gagal: ' + upErr.message);
+        photoUrl = supabase.storage.from('product-photos').getPublicUrl(path).data.publicUrl;
+      }
+      const { data, error: insErr } = await supabase
+        .from('products')
+        .insert({
+          name: form.name.trim(),
+          category: form.cat,
+          price,
+          old_price: oldPrice,
+          condition: form.cond,
+          stock,
+          weight,
+          description: desc,
+          specs,
+          variants: variants.length ? variants : ['Standar'],
+          photo_url: photoUrl,
+          flash: form.flash,
+          is_active: true,
+        })
+        .select()
+        .single();
+      if (insErr) throw new Error('Simpan barang gagal: ' + insErr.message);
+      await onPublish(mapProductRow(data));
+    } catch (err) {
+      setError(err.message + ' Periksa koneksi dan pastikan Anda masih login sebagai admin, lalu coba lagi.');
+      notify('Publish barang gagal, lihat pesan error di form');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <main className="section narrow">
-      <h2>Jual Barang</h2>
-      <p className="muted">Pasang barang industri Anda di BKT Trade. Setelah dipasang, barang langsung tampil di katalog halaman ini.</p>
+      <h2>Jual Barang {backendReady ? '(Admin)' : '(Mode Demo)'}</h2>
+      <p className="muted">
+        {backendReady
+          ? 'Barang yang dipasang tersimpan di database dan langsung tayang di katalog untuk semua pengunjung.'
+          : 'Backend belum tersambung: barang hanya tampil di katalog browser ini. Pasang env Supabase di Vercel agar publish beneran tayang untuk semua pengunjung (panduan di README).'}
+      </p>
       <form className="panel form" onSubmit={submit}>
         <label>Nama barang *<input value={form.name} onChange={set('name')} placeholder="Mis. Pressure transmitter bekas, kondisi normal" /></label>
         <div className="two-col">
@@ -776,16 +1008,170 @@ function SellForm({ onBack, onPublish }) {
           </label>
         </div>
         <div className="two-col">
-          <label>Harga (Rp) *<input value={form.price} onChange={set('price')} inputMode="numeric" placeholder="1500000" /></label>
-          <label>Stok *<input value={form.stock} onChange={set('stock')} inputMode="numeric" placeholder="1" /></label>
+          <label>Harga jual (Rp) *<input value={form.price} onChange={set('price')} inputMode="numeric" placeholder="1500000" /></label>
+          <label>Harga coret (Rp, opsional)<input value={form.oldPrice} onChange={set('oldPrice')} inputMode="numeric" placeholder="Kosongkan bila tidak diskon" /></label>
         </div>
+        <div className="two-col">
+          <label>Stok *<input value={form.stock} onChange={set('stock')} inputMode="numeric" placeholder="1" /></label>
+          <label>Berat kirim (kg)<input value={form.weight} onChange={set('weight')} inputMode="decimal" placeholder="1" /></label>
+        </div>
+        <label>Varian (pisahkan dengan koma, opsional)
+          <input value={form.variants} onChange={set('variants')} placeholder="Mis. DN50, DN80, DN100" />
+        </label>
+        <label className="radio-row">
+          <input type="checkbox" checked={form.flash}
+            onChange={(e) => setForm({ ...form, flash: e.target.checked })} />
+          <span>Tampilkan di Flash Sale Hari Ini</span>
+        </label>
         <label>Deskripsi<textarea value={form.desc} onChange={set('desc')} rows="4" placeholder="Kondisi, kelengkapan, riwayat pemakaian, garansi…" /></label>
         <label>Foto barang (opsional)<input type="file" accept="image/*" onChange={onPhoto} /></label>
         {photo && <img className="photo-preview" src={photo} alt="Pratinjau foto barang" />}
         {error && <p className="error">{error}</p>}
-        <button type="submit" className="btn btn-green btn-block btn-lg"><FaStore /> Pasang Barang</button>
-        <button type="button" className="btn btn-outline btn-block" onClick={onBack}>Batal</button>
+        <button type="submit" className="btn btn-green btn-block btn-lg" disabled={busy}>
+          <FaStore /> {busy ? 'Mempublish…' : backendReady ? 'Publish Barang' : 'Pasang Barang (Demo)'}
+        </button>
+        <button type="button" className="btn btn-outline btn-block" onClick={onBack} disabled={busy}>Batal</button>
       </form>
+    </main>
+  );
+}
+
+function ManageProducts({ onBack, notify, onChanged, localProducts, setLocalProducts }) {
+  const [rows, setRows] = useState(null); // null = memuat
+  const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState(null);
+  const [editing, setEditing] = useState(null); // {id, price, stock}
+
+  const load = async () => {
+    if (!backendReady) { setRows(localProducts); return; }
+    const { data, error: err } = await supabase
+      .from('products')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (err) { setError('Gagal memuat daftar barang: ' + err.message); setRows([]); return; }
+    setRows(data.map(mapProductRow));
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const run = async (id, fn, successMsg) => {
+    setBusyId(id);
+    setError('');
+    try {
+      await fn();
+      notify(successMsg);
+      await load();
+      if (onChanged) await onChanged();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const toggleActive = (p) => {
+    if (!backendReady) {
+      setLocalProducts((list) => list.map((x) => (x.id === p.id ? { ...x, isActive: x.isActive === false } : x)));
+      setRows((list) => list.map((x) => (x.id === p.id ? { ...x, isActive: x.isActive === false } : x)));
+      notify(p.isActive === false ? 'Barang ditampilkan lagi (demo)' : 'Barang disembunyikan (demo)');
+      return;
+    }
+    run(p.id, async () => {
+      const { error: err } = await supabase.from('products')
+        .update({ is_active: p.isActive === false }).eq('id', p.id);
+      if (err) throw new Error('Gagal mengubah status barang: ' + err.message);
+    }, p.isActive === false ? 'Barang ditampilkan lagi di katalog' : 'Barang disembunyikan dari katalog');
+  };
+
+  const remove = (p) => {
+    if (!window.confirm(`Hapus permanen "${p.name}" dari katalog? Tindakan ini tidak bisa dibatalkan.`)) return;
+    if (!backendReady) {
+      setLocalProducts((list) => list.filter((x) => x.id !== p.id));
+      setRows((list) => list.filter((x) => x.id !== p.id));
+      notify('Barang dihapus (demo)');
+      return;
+    }
+    run(p.id, async () => {
+      const { error: err } = await supabase.from('products').delete().eq('id', p.id);
+      if (err) throw new Error('Gagal menghapus barang: ' + err.message);
+    }, 'Barang berhasil dihapus');
+  };
+
+  const saveEdit = (p) => {
+    const price = Number(editing.price);
+    const stock = Number(editing.stock);
+    if (!(price > 0) || !(stock >= 0)) { setError('Harga harus lebih dari 0 dan stok tidak boleh negatif.'); return; }
+    if (!backendReady) {
+      setLocalProducts((list) => list.map((x) => (x.id === p.id ? { ...x, price, stock } : x)));
+      setRows((list) => list.map((x) => (x.id === p.id ? { ...x, price, stock } : x)));
+      setEditing(null);
+      notify('Harga & stok diperbarui (demo)');
+      return;
+    }
+    run(p.id, async () => {
+      const { error: err } = await supabase.from('products')
+        .update({ price, stock }).eq('id', p.id);
+      if (err) throw new Error('Gagal menyimpan harga/stok: ' + err.message);
+      setEditing(null);
+    }, 'Harga & stok berhasil diperbarui');
+  };
+
+  return (
+    <main className="section narrow">
+      <h2><FaCog /> Kelola Barang</h2>
+      <p className="muted">
+        {backendReady
+          ? 'Semua barang di database, termasuk yang disembunyikan. Perubahan langsung berlaku untuk semua pengunjung.'
+          : 'Mode demo: backend belum tersambung, perubahan hanya berlaku di browser ini.'}
+      </p>
+      {error && <p className="error">{error}</p>}
+      {rows === null ? <p className="muted">Memuat daftar barang…</p>
+        : rows.length === 0 ? (
+          <div className="empty"><FaBoxOpen /><p>Belum ada barang di database. Pasang barang pertama lewat tombol Jual Barang.</p></div>
+        ) : rows.map((p) => (
+          <article className="panel manage-row" key={p.id}>
+            <div className="line-item">
+              <div className="line-thumb"><ProductVisual product={p} /></div>
+              <div className="line-info">
+                <b>{p.name}</b>
+                <span>{rp(p.price)} · Stok {p.stock} · {catLabel(p.cat)} · {p.cond}</span>
+                <span className={p.isActive === false ? 'status-badge hidden-badge' : 'status-badge'}>
+                  {p.isActive === false ? 'Disembunyikan' : 'Tayang di katalog'}
+                </span>
+              </div>
+            </div>
+            {editing?.id === p.id ? (
+              <div className="manage-edit">
+                <label>Harga (Rp)
+                  <input inputMode="numeric" value={editing.price}
+                    onChange={(e) => setEditing({ ...editing, price: e.target.value })} />
+                </label>
+                <label>Stok
+                  <input inputMode="numeric" value={editing.stock}
+                    onChange={(e) => setEditing({ ...editing, stock: e.target.value })} />
+                </label>
+                <div className="manage-actions">
+                  <button className="btn btn-green btn-sm" disabled={busyId === p.id} onClick={() => saveEdit(p)}>Simpan</button>
+                  <button className="btn btn-outline btn-sm" onClick={() => setEditing(null)}>Batal</button>
+                </div>
+              </div>
+            ) : (
+              <div className="manage-actions">
+                <button className="btn btn-outline btn-sm" disabled={busyId === p.id}
+                  onClick={() => setEditing({ id: p.id, price: String(p.price), stock: String(p.stock) })}>
+                  Edit harga/stok
+                </button>
+                <button className="btn btn-outline btn-sm" disabled={busyId === p.id} onClick={() => toggleActive(p)}>
+                  {p.isActive === false ? <><FaEye /> Tampilkan</> : <><FaEyeSlash /> Sembunyikan</>}
+                </button>
+                <button className="btn btn-outline btn-sm danger-btn" disabled={busyId === p.id} onClick={() => remove(p)}>
+                  <FaTrashAlt /> Hapus
+                </button>
+              </div>
+            )}
+          </article>
+        ))}
+      <button className="btn btn-outline btn-block" onClick={onBack}>Kembali ke katalog</button>
     </main>
   );
 }
@@ -827,7 +1213,7 @@ function ChatDrawer({ onClose }) {
         </div>
         <a className="wa-link" href={`https://wa.me/${WA_NUMBER}?text=${encodeURIComponent('Halo BKT Trade, saya ingin bertanya tentang barang di katalog.')}`}
           target="_blank" rel="noreferrer">
-          <FaWhatsapp /> Lanjut ke WhatsApp <small>(ganti nomor resmi di src/main.jsx)</small>
+          <FaWhatsapp /> Lanjut ke WhatsApp resmi
         </a>
         <form className="chat-input" onSubmit={send}>
           <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Tulis pesan…" aria-label="Tulis pesan" />
