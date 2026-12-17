@@ -100,3 +100,17 @@ bkt-trade/
     ├── styles.css      # semua styling
     └── assets/         # taruh foto produk asli di sini
 ```
+
+## Mode admin (Jual Barang tersembunyi dari publik)
+
+Page ini khusus pembeli/konsumen; penjualnya adalah CV. Bhatara Kresna Tunggal
+sendiri. Karena itu tombol dan form **Jual Barang disembunyikan dari publik**
+(header, footer, dan navigasi bawah HP — di HP diganti menu Wishlist).
+
+CEO/admin membuka mode admin dengan cara:
+1. Buka `https://bkt-trade.vercel.app/?admin=1`
+2. Masukkan PIN admin (konstanta `ADMIN_PIN` di `src/main.jsx`, ganti bila perlu)
+3. Tombol Jual Barang muncul selama sesi browser itu; tutup tab untuk keluar
+
+Catatan: PIN ini penghalang tampilan, bukan keamanan sungguhan. Keamanan asli
+(login + database) baru diperlukan saat backend/pembayaran tersambung.

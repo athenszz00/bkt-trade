@@ -12,6 +12,7 @@ import './styles.css';
 /* ============================================================
    BKT Trade — marketplace barang industri
    CV. Bhatara Kresna Tunggal, Cimahi.
+   CATATAN: katalog di bawah ini masih DATA CONTOH.
    Ganti array PRODUCTS dengan daftar barang, harga, dan stok
    resmi dari CEO sebelum dipublikasikan. Lihat README.md.
    ============================================================ */
@@ -29,6 +30,12 @@ const catLabel = (id) => CATEGORIES.find((c) => c.id === id)?.label || id;
 
 // Nomor WhatsApp resmi perusahaan.
 const WA_NUMBER = '6282218485849';
+
+// Mode admin rahasia untuk CEO/penjual: tombol & form "Jual Barang" disembunyikan
+// dari publik. Buka https://bkt-trade.vercel.app/?admin=1 lalu masukkan PIN ini.
+// Ganti PIN di sini bila perlu. Catatan: ini penghalang tampilan, bukan keamanan
+// sungguhan — keamanan asli butuh backend/login saat database sudah tersambung.
+const ADMIN_PIN = 'bkt2026';
 
 const PRODUCTS = [
   { id: 1, name: 'HART Communicator 475 Field Communicator (Unit + Charger)', cat: 'tools', price: 38500000, oldPrice: 45000000, cond: 'Bekas', stock: 2, rating: 4.9, sold: 7, weight: 2, flash: true, variants: ['Unit saja', 'Unit + Case', 'Unit + Case + Kabel'], desc: 'HART communicator untuk konfigurasi dan kalibrasi transmitter di lapangan. Baterai sehat, layar jernih, sudah termasuk charger dan kabel HART. Cocok untuk tim instrumentasi yang butuh unit cadangan siap pakai.', specs: [['Protokol', 'HART'], ['Kondisi', 'Bekas, fungsi normal'], ['Kelengkapan', 'Unit, charger, kabel'], ['Garansi toko', '7 hari cek fungsi']] },
@@ -151,6 +158,9 @@ export default function App() {
   const [orders, setOrders] = useState([]);
   const [toast, setToast] = useState('');
   const [showChat, setShowChat] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(() => {
+    try { return sessionStorage.getItem('bkt-admin') === '1'; } catch { return false; }
+  });
   const countdown = useCountdown();
   const toastTimer = useRef(null);
 
@@ -223,6 +233,25 @@ export default function App() {
     return () => { document.body.style.overflow = ''; };
   }, [anyOverlay]);
 
+  // Aktivasi mode admin lewat ?admin=1 + PIN (sekali per sesi browser).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('admin') === '1') {
+      window.history.replaceState({}, '', window.location.pathname);
+      if (!isAdmin) {
+        const pin = window.prompt('Mode admin BKT Trade — masukkan PIN:');
+        if (pin === ADMIN_PIN) {
+          try { sessionStorage.setItem('bkt-admin', '1'); } catch {}
+          setIsAdmin(true);
+          notify('Mode admin aktif — tombol Jual Barang tampil');
+        } else if (pin !== null) {
+          notify('PIN salah, mode admin tidak aktif');
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const goCategories = () => {
     setView('home');
     setTimeout(() => document.getElementById('kategori')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
@@ -263,9 +292,11 @@ export default function App() {
             <button className="icon-btn" onClick={() => setShowCart(true)} aria-label="Keranjang">
               <FaShoppingCart />{cartCount > 0 && <span className="badge">{cartCount}</span>}
             </button>
-            <button className="btn btn-green sell-btn" onClick={() => { setView('sell'); window.scrollTo({ top: 0 }); }}>
-              <FaStore /> Jual Barang
-            </button>
+            {isAdmin && (
+              <button className="btn btn-green sell-btn" onClick={() => { setView('sell'); window.scrollTo({ top: 0 }); }}>
+                <FaStore /> Jual Barang
+              </button>
+            )}
           </nav>
         </div>
       </header>
@@ -295,6 +326,11 @@ export default function App() {
               </div>
             </div>
           </section>
+
+          <div className="notice" role="note">
+            <FaTags /> <b>Catatan:</b> katalog saat ini masih <b>data contoh</b> untuk keperluan review.
+            Daftar barang, harga, dan stok resmi dari CEO akan menggantikannya sebelum dipublikasikan.
+          </div>
 
           <section className="section" id="kategori">
             <div className="cat-grid">
@@ -372,7 +408,7 @@ export default function App() {
         <Orders orders={orders} setOrders={setOrders} onShop={goHome} notify={notify} />
       )}
 
-      {view === 'sell' && (
+      {view === 'sell' && isAdmin && (
         <SellForm onBack={goHome} onPublish={(p) => {
           setProducts((list) => [p, ...list]);
           notify('Barang Anda berhasil dipasang dan tampil di katalog');
@@ -395,7 +431,7 @@ export default function App() {
             <h4>Bantuan</h4>
             <button className="footer-link" onClick={() => setShowChat(true)}>Chat admin</button>
             <button className="footer-link" onClick={() => { setView('orders'); window.scrollTo({ top: 0 }); }}>Pesanan saya</button>
-            <button className="footer-link" onClick={() => { setView('sell'); window.scrollTo({ top: 0 }); }}>Jual barang</button>
+            {isAdmin && <button className="footer-link" onClick={() => { setView('sell'); window.scrollTo({ top: 0 }); }}>Jual barang (admin)</button>}
           </div>
         </div>
         <p className="copyright">© {new Date().getFullYear()} CV. Bhatara Kresna Tunggal. Katalog contoh — harga &amp; stok resmi menyusul.</p>
@@ -404,7 +440,9 @@ export default function App() {
       <nav className="bottom-nav" aria-label="Navigasi bawah">
         <button className={view === 'home' ? 'active' : ''} onClick={goHome}><FaHome /><span>Beranda</span></button>
         <button onClick={goCategories}><FaThLarge /><span>Kategori</span></button>
-        <button onClick={() => { setView('sell'); window.scrollTo({ top: 0 }); }}><FaStore /><span>Jual</span></button>
+        {isAdmin
+          ? <button className={view === 'sell' ? 'active' : ''} onClick={() => { setView('sell'); window.scrollTo({ top: 0 }); }}><FaStore /><span>Jual</span></button>
+          : <button onClick={() => setShowWishlist(true)}><FaHeart /><span>Wishlist</span></button>}
         <button className={view === 'orders' ? 'active' : ''} onClick={() => { setView('orders'); window.scrollTo({ top: 0 }); }}><FaClipboardList /><span>Pesanan</span></button>
         <button onClick={() => setShowChat(true)}><FaComments /><span>Chat</span></button>
       </nav>
