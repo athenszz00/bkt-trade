@@ -478,3 +478,92 @@ img, svg { max-width: 100%; }
   .manage-edit { grid-template-columns: 1fr; }
   .manage-actions .btn { flex: 1; }
 }
+
+/* ---------- Layar sukses checkout & Kelola Pesanan (admin) ---------- */
+.success-panel { text-align: center; }
+.success-panel .summary { text-align: left; }
+.success-icon { font-size: 3rem; color: var(--green); }
+.success-panel h2 { color: var(--navy); margin: 10px 0 4px; }
+.order-code {
+  display: inline-block; font-size: 1.35rem; font-weight: 900; letter-spacing: 0.5px;
+  color: var(--navy); background: var(--blue-soft); border: 1px dashed var(--blue);
+  border-radius: 12px; padding: 8px 18px; margin: 4px 0 12px;
+}
+.admin-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 14px; }
+.admin-tabs .chip { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; }
+.order-items-summary { text-align: right; max-width: 65%; }
+.order-detail {
+  margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 6px;
+}
+.status-select {
+  display: inline-flex; align-items: center; gap: 8px; font-weight: 700; color: var(--navy);
+}
+.status-select select {
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: #fff; min-height: 44px; font: inherit;
+}
+@media (max-width: 640px) {
+  .status-select { flex: 1 1 100%; }
+  .status-select select { flex: 1; }
+  .order-items-summary { max-width: 60%; }
+}
+
+/* ---------- Invoice resmi per pesanan ---------- */
+.invoice-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.invoice-actions .btn { min-height: 44px; flex: 1; }
+.invoice-doc {
+  background: #fff; color: #14202e; border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 28px; box-shadow: var(--shadow);
+}
+.invoice-head {
+  display: flex; justify-content: space-between; gap: 18px; flex-wrap: wrap;
+  border-bottom: 3px solid var(--navy); padding-bottom: 16px; margin-bottom: 18px;
+}
+.invoice-brand { display: flex; gap: 14px; align-items: flex-start; }
+.invoice-logo { height: 58px; width: auto; display: block; }
+.invoice-brand b { display: block; font-size: 1.08rem; color: var(--navy); }
+.invoice-brand span { display: block; font-size: 0.86rem; color: var(--muted); }
+.invoice-title { text-align: right; }
+.invoice-title h2 { margin: 0; font-size: 1.7rem; letter-spacing: 2px; color: var(--navy); }
+.invoice-title span { display: block; font-size: 0.9rem; }
+.invoice-status {
+  display: inline-block !important; margin-top: 6px; font-weight: 800;
+  background: var(--blue-soft); color: var(--navy-2);
+  padding: 4px 12px; border-radius: 999px;
+}
+.invoice-billto { margin-bottom: 18px; }
+.invoice-billto h3 { margin: 0 0 6px; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+.invoice-billto b, .invoice-billto span { display: block; }
+.invoice-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 0.94rem; }
+.invoice-table th, .invoice-table td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.invoice-table th { background: #f4f8fc; color: var(--navy); }
+.invoice-table .num { text-align: right; white-space: nowrap; }
+.invoice-table small { color: var(--muted); }
+.invoice-summary { margin-left: auto; max-width: 380px; }
+.invoice-summary > div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; }
+.invoice-total { border-top: 2px solid var(--navy); margin-top: 6px; padding-top: 10px !important; font-size: 1.12rem; color: var(--navy); }
+.invoice-foot { border-top: 1px dashed var(--line); margin-top: 20px; padding-top: 14px; font-size: 0.88rem; color: var(--muted); }
+.invoice-foot p { margin: 0 0 6px; }
+@media (max-width: 640px) {
+  .invoice-doc { padding: 18px 14px; }
+  .invoice-title { text-align: left; }
+  .invoice-logo { height: 46px; }
+  .invoice-table { font-size: 0.86rem; }
+  .invoice-table th, .invoice-table td { padding: 7px 5px; }
+  .invoice-summary { max-width: none; }
+}
+
+/* Cetak invoice: hanya dokumennya, A4 rapi, aman hitam-putih. */
+@media print {
+  @page { size: A4; margin: 14mm; }
+  body { background: #fff !important; }
+  .header, .footer, .bottom-nav, .toast, .overlay, .no-print { display: none !important; }
+  .section.invoice-page { padding: 0 !important; max-width: none !important; }
+  .invoice-doc { border: none; box-shadow: none; border-radius: 0; padding: 0; color: #000; }
+  .invoice-head { border-bottom-color: #000; }
+  .invoice-brand b, .invoice-title h2, .invoice-total { color: #000; }
+  .invoice-brand span, .invoice-billto h3, .invoice-table small, .invoice-foot { color: #333; }
+  .invoice-table th { background: #eee !important; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .invoice-status { background: #eee !important; color: #000; border: 1px solid #999; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .invoice-total { border-top-color: #000; }
+}

@@ -6,7 +6,7 @@ import {
   FaPaperPlane, FaHome, FaThLarge, FaClipboardList, FaUser, FaShieldAlt,
   FaTools, FaIndustry, FaFireAlt, FaCogs, FaHardHat, FaWrench, FaCheckCircle,
   FaChevronRight, FaWhatsapp, FaBoxOpen, FaTags,
-  FaSignOutAlt, FaCog, FaEye, FaEyeSlash, FaLock,
+  FaSignOutAlt, FaCog, FaEye, FaEyeSlash, FaLock, FaFileInvoiceDollar, FaPrint,
 } from 'react-icons/fa';
 import './styles.css';
 import { supabase, backendReady } from './supabaseClient.js';
@@ -15,7 +15,8 @@ import bktLogo from './assets/bkt-logo.png';
 /* ============================================================
    BKT Trade — marketplace barang industri
    CV. Bhatara Kresna Tunggal, Cimahi.
-   Backend: Supabase (tabel products + bucket product-photos).
+   Backend: Supabase (tabel products + bucket product-photos +
+   tabel orders untuk pencatatan pesanan pembeli).
    Bila env VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY terpasang,
    katalog dimuat dari database dan admin login memakai email +
    password Supabase Auth lewat ?admin=1. Bila env belum terpasang,
@@ -113,6 +114,51 @@ const VOUCHERS = {
 };
 
 const rp = (n) => 'Rp' + Math.round(n).toLocaleString('id-ID');
+
+// Status pesanan di database (tabel orders) + label Bahasa Indonesia.
+const ORDER_STATUSES = [
+  { id: 'menunggu_pembayaran', label: 'Menunggu pembayaran' },
+  { id: 'diproses', label: 'Diproses' },
+  { id: 'dikirim', label: 'Dikirim' },
+  { id: 'selesai', label: 'Selesai' },
+  { id: 'dibatalkan', label: 'Dibatalkan' },
+];
+const orderStatusLabel = (id) => ORDER_STATUSES.find((x) => x.id === id)?.label || id;
+
+// Normalisasi nomor HP Indonesia menjadi format wa.me (62...).
+const normalizeWa = (phone) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.startsWith('62')) return digits;
+  if (digits.startsWith('0')) return '62' + digits.slice(1);
+  return digits;
+};
+
+// Tautan WhatsApp ke admin berisi detail pesanan terformat rapi.
+// order = bentuk lokal aplikasi {id, items, total, buyer, payment, courier}.
+function orderWaLink(order) {
+  const lines = [
+    `Halo Admin BKT Trade, saya baru membuat pesanan ${order.id}.`,
+    '',
+    `Nama: ${order.buyer.name}`,
+    ...(order.buyer.company ? [`Perusahaan: ${order.buyer.company}`] : []),
+    `WhatsApp: ${order.buyer.phone}`,
+    '',
+    'Barang:',
+    ...order.items.map((i) => `- ${i.name} (${i.variant}) x ${i.qty} = ${rp(i.price * i.qty)}`),
+    '',
+    `Subtotal: ${rp(order.subtotal ?? order.total)}`,
+    ...(order.discount ? [`Diskon voucher: -${rp(order.discount)}`] : []),
+    `Ongkir (${order.courier}): ${order.shipping === 0 ? 'Gratis' : rp(order.shipping)}`,
+    `Total bayar: ${rp(order.total)}`,
+    `Metode pembayaran: ${order.payment}`,
+    '',
+    `Alamat kirim: ${order.buyer.address}, ${order.buyer.city}${order.buyer.postal ? ' ' + order.buyer.postal : ''}`,
+    ...(order.buyer.note ? [`Catatan: ${order.buyer.note}`] : []),
+    '',
+    'Mohon info langkah pembayaran dan proses selanjutnya. Terima kasih.',
+  ];
+  return `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(lines.join('\n'))}`;
+}
 const discountPct = (p) => (p.oldPrice ? Math.round((1 - p.price / p.oldPrice) * 100) : 0);
 
 /* Visual produk: placeholder SVG orisinal per kategori (tanpa gambar eksternal).
@@ -172,7 +218,7 @@ function useCountdown() {
 
 export default function App() {
   const [products, setProducts] = useState(PRODUCTS);
-  const [view, setView] = useState('home'); // home | checkout | orders | sell | manage | admin-login
+  const [view, setView] = useState('home'); // home | checkout | order-success | orders | invoice | sell | manage | manage-orders | admin-login
   const [query, setQuery] = useState('');
   const [showSuggest, setShowSuggest] = useState(false);
   const [cat, setCat] = useState('semua');
@@ -187,6 +233,8 @@ export default function App() {
   const [voucher, setVoucher] = useState('');
   const [appliedVoucher, setAppliedVoucher] = useState(null);
   const [orders, setOrders] = useState([]);
+  const [lastOrder, setLastOrder] = useState(null); // pesanan barusan, untuk layar sukses checkout
+  const [invoice, setInvoice] = useState(null); // { data, back } invoice yang sedang dibuka + view tujuan tombol kembali
   const [toast, setToast] = useState('');
   const [showChat, setShowChat] = useState(false);
   const [pinAdmin, setPinAdmin] = useState(() => {
@@ -206,6 +254,8 @@ export default function App() {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(''), 3200);
   };
+
+  const openInvoice = (data, back) => { setInvoice({ data, back }); setView('invoice'); window.scrollTo({ top: 0 }); };
 
   const byId = (id) => products.find((p) => p.id === id);
   const cartCount = cart.reduce((s, i) => s + i.qty, 0);
@@ -377,7 +427,10 @@ export default function App() {
                   <FaStore /> Jual Barang
                 </button>
                 <button className="btn btn-outline sell-btn" onClick={() => { setView('manage'); window.scrollTo({ top: 0 }); }}>
-                  <FaCog /> Kelola
+                  <FaCog /> Kelola Barang
+                </button>
+                <button className="btn btn-outline sell-btn" onClick={() => { setView('manage-orders'); window.scrollTo({ top: 0 }); }}>
+                  <FaClipboardList /> Kelola Pesanan
                 </button>
                 <button className="icon-btn" onClick={logoutAdmin} aria-label="Keluar admin" title="Keluar admin">
                   <FaSignOutAlt />
@@ -419,7 +472,7 @@ export default function App() {
               <FaTags />{' '}
               {catalogState === 'memuat' && <>Memuat katalog dari database…</>}
               {catalogState === 'contoh' && <><b>Mode demo:</b> backend Supabase belum tersambung, katalog di bawah ini masih <b>data contoh</b>. Pasang env VITE_SUPABASE_URL &amp; VITE_SUPABASE_ANON_KEY di Vercel lalu Redeploy agar katalog resmi dari database tampil (panduan di README).</>}
-              {catalogState === 'database-kosong' && <><b>Katalog resmi belum diisi:</b> Belum ada produk aktif.</>}
+              {catalogState === 'database-kosong' && <><b>Katalog resmi belum diisi:</b> database sudah tersambung tapi belum ada produk aktif, jadi yang tampil masih <b>data contoh</b>. Admin bisa memasang barang lewat mode admin (?admin=1).</>}
               {catalogState === 'gagal' && <><b>Gagal memuat katalog dari database,</b> sementara yang tampil <b>data contoh</b>. Coba refresh halaman; bila tetap gagal, periksa env Supabase di Vercel dan skema database (README).</>}
             </div>
           )}
@@ -493,11 +546,23 @@ export default function App() {
         <Checkout cart={cart} byId={byId} subtotal={subtotal} weight={cartWeight}
           voucherDiscount={voucherDiscount} appliedVoucher={appliedVoucher}
           onBack={goHome}
-          onDone={(order) => { setOrders((o) => [order, ...o]); setCart([]); setAppliedVoucher(null); setVoucher(''); setView('orders'); window.scrollTo({ top: 0 }); }} />
+          onDone={(order) => { setOrders((o) => [order, ...o]); setLastOrder(order); setCart([]); setAppliedVoucher(null); setVoucher(''); setView('order-success'); window.scrollTo({ top: 0 }); }} />
+      )}
+
+      {view === 'order-success' && lastOrder && (
+        <CheckoutSuccess order={lastOrder} onShop={goHome}
+          onInvoice={() => openInvoice(localOrderToInvoice(lastOrder), 'order-success')}
+          onOrders={() => { setView('orders'); window.scrollTo({ top: 0 }); }} />
+      )}
+
+      {view === 'invoice' && invoice && (
+        <Invoice data={invoice.data}
+          onBack={() => { setView(invoice.back); window.scrollTo({ top: 0 }); }} />
       )}
 
       {view === 'orders' && (
-        <Orders orders={orders} setOrders={setOrders} onShop={goHome} notify={notify} />
+        <Orders orders={orders} setOrders={setOrders} onShop={goHome} notify={notify}
+          onInvoice={(o) => openInvoice(localOrderToInvoice(o), 'orders')} />
       )}
 
       {view === 'admin-login' && backendReady && !session && (
@@ -524,7 +589,15 @@ export default function App() {
 
       {view === 'manage' && isAdmin && (
         <ManageProducts onBack={goHome} notify={notify} onChanged={loadProducts}
-          localProducts={products} setLocalProducts={setProducts} />
+          localProducts={products} setLocalProducts={setProducts}
+          onNavigate={(v) => { setView(v); window.scrollTo({ top: 0 }); }} />
+      )}
+
+      {view === 'manage-orders' && isAdmin && (
+        <ManageOrders onBack={goHome} notify={notify}
+          onInvoice={(row) => openInvoice(rowToInvoice(row), 'manage-orders')}
+          localOrders={orders} setLocalOrders={setOrders}
+          onNavigate={(v) => { setView(v); window.scrollTo({ top: 0 }); }} />
       )}
 
       <footer className="footer">
@@ -544,6 +617,7 @@ export default function App() {
             <button className="footer-link" onClick={() => { setView('orders'); window.scrollTo({ top: 0 }); }}>Pesanan saya</button>
             {isAdmin && <button className="footer-link" onClick={() => { setView('sell'); window.scrollTo({ top: 0 }); }}>Jual barang (admin)</button>}
             {isAdmin && <button className="footer-link" onClick={() => { setView('manage'); window.scrollTo({ top: 0 }); }}>Kelola barang (admin)</button>}
+            {isAdmin && <button className="footer-link" onClick={() => { setView('manage-orders'); window.scrollTo({ top: 0 }); }}>Kelola pesanan (admin)</button>}
             {isAdmin && <button className="footer-link" onClick={logoutAdmin}>Keluar admin</button>}
           </div>
         </div>
@@ -728,28 +802,66 @@ function CartDrawer({ cart, setCart, byId, subtotal, voucher, setVoucher, applie
 }
 
 function Checkout({ cart, byId, subtotal, weight, voucherDiscount, appliedVoucher, onBack, onDone }) {
-  const [form, setForm] = useState({ name: '', phone: '', company: '', address: '', city: '', postal: '', note: '' });
+  const [form, setForm] = useState({ name: '', phone: '', email: '', company: '', address: '', city: '', postal: '', note: '' });
   const [courier, setCourier] = useState(COURIERS[0].id);
   const [payment, setPayment] = useState(PAYMENTS[0].id);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const courierObj = COURIERS.find((c) => c.id === courier);
   const rawShipping = courierObj.perKg * Math.max(1, Math.ceil(weight));
   const shipping = appliedVoucher?.type === 'shipping' ? 0 : rawShipping;
   const total = subtotal - voucherDiscount + shipping;
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     if (!form.name || !form.phone || !form.address || !form.city) { setError('Nama, nomor HP, alamat, dan kota wajib diisi.'); return; }
     if (cart.length === 0) { setError('Keranjang kosong.'); return; }
-    onDone({
-      id: 'BKT-' + Date.now().toString().slice(-8),
+    const order = {
+      id: 'BKT-' + Date.now().toString().slice(-8) + '-' + Math.random().toString(36).slice(2, 5).toUpperCase(),
       date: new Date().toLocaleString('id-ID'),
-      items: cart.map((i) => ({ name: byId(i.id)?.name, variant: i.variant, qty: i.qty, price: byId(i.id)?.price })),
-      total, shipping, courier: courierObj.label,
+      items: cart.map((i) => ({
+        product_id: String(i.id), name: byId(i.id)?.name, variant: i.variant,
+        qty: i.qty, price: byId(i.id)?.price, subtotal: (byId(i.id)?.price || 0) * i.qty,
+      })),
+      subtotal, discount: voucherDiscount, total, shipping, courier: courierObj.label,
       payment: PAYMENTS.find((p) => p.id === payment).label,
-      buyer: form, status: 0,
-    });
+      voucher: appliedVoucher?.code || null,
+      buyer: form, status: 0, recorded: false, recordError: '',
+    };
+    if (backendReady) {
+      // Catat pesanan ke tabel orders. Publik hanya boleh INSERT (RLS),
+      // jadi tidak memakai .select() sesudahnya. Bila gagal, pesanan
+      // tetap dibuat lokal dan pembeli diarahkan ke WhatsApp — tidak
+      // pura-pura tercatat.
+      setBusy(true);
+      setError('');
+      const noteParts = [
+        form.company ? `Perusahaan: ${form.company}` : '',
+        form.note || '',
+      ].filter(Boolean);
+      const { error: insErr } = await supabase.from('orders').insert({
+        order_code: order.id,
+        customer_name: form.name.trim(),
+        customer_whatsapp: form.phone.trim(),
+        customer_email: form.email.trim() || null,
+        address: form.address.trim(),
+        city: form.city.trim(),
+        postal_code: form.postal.trim() || null,
+        note: noteParts.join(' | ') || null,
+        items: order.items,
+        subtotal, shipping_cost: shipping, discount: voucherDiscount, total,
+        courier: courierObj.label, payment_method: order.payment,
+        voucher: order.voucher, status: 'menunggu_pembayaran',
+      });
+      setBusy(false);
+      if (insErr) {
+        order.recordError = insErr.message;
+      } else {
+        order.recorded = true;
+      }
+    }
+    onDone(order);
   };
 
   if (cart.length === 0) return (
@@ -766,6 +878,7 @@ function Checkout({ cart, byId, subtotal, weight, voucherDiscount, appliedVouche
           <label>Nama penerima *<input value={form.name} onChange={set('name')} placeholder="Nama lengkap" /></label>
           <label>Nomor HP / WhatsApp *<input value={form.phone} onChange={set('phone')} placeholder="08xxxxxxxxxx" inputMode="tel" /></label>
           <label>Perusahaan (opsional, untuk PO)<input value={form.company} onChange={set('company')} placeholder="PT / CV …" /></label>
+          <label>Email (opsional, untuk invoice)<input type="email" value={form.email} onChange={set('email')} placeholder="nama@perusahaan.id" /></label>
           <label>Alamat lengkap *<textarea value={form.address} onChange={set('address')} rows="3" placeholder="Jalan, nomor, RT/RW, kelurahan, kecamatan" /></label>
           <div className="two-col">
             <label>Kota / Kabupaten *<input value={form.city} onChange={set('city')} placeholder="Kota tujuan" /></label>
@@ -803,9 +916,11 @@ function Checkout({ cart, byId, subtotal, weight, voucherDiscount, appliedVouche
             <div><span>Ongkir ({courierObj.label})</span><b>{shipping === 0 ? 'Gratis' : rp(shipping)}</b></div>
             <div className="grand"><span>Total bayar</span><b>{rp(total)}</b></div>
           </div>
-          <button type="submit" className="btn btn-green btn-block btn-lg">Buat Pesanan</button>
+          <button type="submit" className="btn btn-green btn-block btn-lg" disabled={busy}>{busy ? 'Mencatat pesanan…' : 'Buat Pesanan'}</button>
           <button type="button" className="btn btn-outline btn-block" onClick={onBack}>Kembali belanja</button>
-          <p className="muted small">Setelah pesanan dibuat, konfirmasikan ke admin lewat WhatsApp resmi agar segera diproses. Pembayaran asli belum terhubung ke payment gateway.</p>
+          <p className="muted small">{backendReady
+            ? 'Pesanan Anda tercatat di sistem kami. Setelah itu, kirim detail pesanan ke WhatsApp admin agar segera diproses. Pembayaran asli belum terhubung ke payment gateway.'
+            : 'Setelah pesanan dibuat, konfirmasikan ke admin lewat WhatsApp resmi agar segera diproses. Pembayaran asli belum terhubung ke payment gateway.'}</p>
         </div>
       </form>
     </main>
@@ -814,7 +929,7 @@ function Checkout({ cart, byId, subtotal, weight, voucherDiscount, appliedVouche
 
 const ORDER_STEPS = ['Menunggu pembayaran', 'Diproses', 'Dikirim', 'Selesai'];
 
-function Orders({ orders, setOrders, onShop, notify }) {
+function Orders({ orders, setOrders, onShop, notify, onInvoice }) {
   const advance = (id) => {
     setOrders((list) => list.map((o) => (o.id === id ? { ...o, status: Math.min(3, o.status + 1) } : o)));
     notify('Status pesanan dimajukan (demo)');
@@ -829,7 +944,7 @@ function Orders({ orders, setOrders, onShop, notify }) {
         <article className="panel order" key={o.id}>
           <div className="order-head">
             <div><b>{o.id}</b><span className="muted"> · {o.date}</span></div>
-            <span className="status-badge">{ORDER_STEPS[o.status]}</span>
+            <span className="status-badge">{o.status >= 4 ? 'Dibatalkan' : ORDER_STEPS[o.status]}</span>
           </div>
           <ol className="steps">
             {ORDER_STEPS.map((s, i) => <li key={s} className={i <= o.status ? 'done' : ''}>{s}</li>)}
@@ -843,7 +958,18 @@ function Orders({ orders, setOrders, onShop, notify }) {
             <div><span>Tujuan</span><span>{o.buyer.name}, {o.buyer.city}</span></div>
             <div className="grand"><span>Total</span><b>{rp(o.total)}</b></div>
           </div>
-          {o.status < 3 && <button className="btn btn-outline btn-sm" onClick={() => advance(o.id)}>Majukan status (demo)</button>}
+          {o.recorded
+            ? <p className="muted small"><FaCheckCircle /> Pesanan tercatat di sistem BKT Trade.</p>
+            : o.recordError
+              ? <p className="error small">Pesanan belum tercatat di sistem kami. Kirim detail pesanan ke WhatsApp admin agar tetap diproses.</p>
+              : null}
+          <div className="manage-actions">
+            <a className="btn btn-green btn-sm" href={orderWaLink(o)} target="_blank" rel="noreferrer">
+              <FaWhatsapp /> Kirim detail ke WhatsApp Admin
+            </a>
+            <button className="btn btn-outline btn-sm" onClick={() => onInvoice(o)}><FaFileInvoiceDollar /> Invoice</button>
+            {o.status < 3 && <button className="btn btn-outline btn-sm" onClick={() => advance(o.id)}>Majukan status (demo)</button>}
+          </div>
         </article>
       ))}
     </main>
@@ -1037,7 +1163,20 @@ function SellForm({ onBack, onPublish, notify }) {
   );
 }
 
-function ManageProducts({ onBack, notify, onChanged, localProducts, setLocalProducts }) {
+function AdminTabs({ active, onNavigate }) {
+  return (
+    <div className="admin-tabs" role="tablist" aria-label="Menu admin">
+      <button className={active === 'manage' ? 'chip active' : 'chip'} onClick={() => onNavigate('manage')}>
+        <FaCog /> Kelola Barang
+      </button>
+      <button className={active === 'manage-orders' ? 'chip active' : 'chip'} onClick={() => onNavigate('manage-orders')}>
+        <FaClipboardList /> Kelola Pesanan
+      </button>
+    </div>
+  );
+}
+
+function ManageProducts({ onBack, notify, onChanged, localProducts, setLocalProducts, onNavigate }) {
   const [rows, setRows] = useState(null); // null = memuat
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState(null);
@@ -1120,6 +1259,7 @@ function ManageProducts({ onBack, notify, onChanged, localProducts, setLocalProd
   return (
     <main className="section narrow">
       <h2><FaCog /> Kelola Barang</h2>
+      {onNavigate && <AdminTabs active="manage" onNavigate={onNavigate} />}
       <p className="muted">
         {backendReady
           ? 'Semua barang di database, termasuk yang disembunyikan. Perubahan langsung berlaku untuk semua pengunjung.'
@@ -1173,6 +1313,313 @@ function ManageProducts({ onBack, notify, onChanged, localProducts, setLocalProd
           </article>
         ))}
       <button className="btn btn-outline btn-block" onClick={onBack}>Kembali ke katalog</button>
+    </main>
+  );
+}
+
+function CheckoutSuccess({ order, onShop, onOrders, onInvoice }) {
+  return (
+    <main className="section narrow">
+      <div className="panel success-panel">
+        <FaCheckCircle className="success-icon" />
+        <h2>Pesanan berhasil dibuat</h2>
+        <p>Kode pesanan Anda:</p>
+        <p className="order-code">{order.id}</p>
+        {order.recorded ? (
+          <p className="muted">Pesanan sudah <b>tercatat di sistem BKT Trade</b> dan bisa dilihat admin.
+            Langkah berikutnya: kirim detail pesanan ke WhatsApp admin agar pembayaran
+            dan pengiriman segera diproses.</p>
+        ) : order.recordError ? (
+          <p className="error">Maaf, pesanan belum berhasil tercatat di sistem kami
+            ({order.recordError}). Pesanan Anda tetap kami proses lewat WhatsApp —
+            klik tombol di bawah untuk mengirim detailnya ke admin.</p>
+        ) : (
+          <p className="muted">Kirim detail pesanan ke WhatsApp admin agar pembayaran
+            dan pengiriman segera diproses.</p>
+        )}
+        <div className="summary">
+          {order.items.map((i, idx) => (
+            <div key={idx}><span>{i.name} <small className="muted">({i.variant}) × {i.qty}</small></span><b>{rp(i.price * i.qty)}</b></div>
+          ))}
+          <div><span>Ongkir ({order.courier})</span><b>{order.shipping === 0 ? 'Gratis' : rp(order.shipping)}</b></div>
+          <div className="grand"><span>Total bayar</span><b>{rp(order.total)}</b></div>
+          <div><span>Metode pembayaran</span><span>{order.payment}</span></div>
+        </div>
+        <a className="btn btn-green btn-block btn-lg" href={orderWaLink(order)} target="_blank" rel="noreferrer">
+          <FaWhatsapp /> Kirim detail pesanan ke WhatsApp Admin
+        </a>
+        <button className="btn btn-outline btn-block" onClick={onInvoice}><FaFileInvoiceDollar /> Lihat Invoice</button>
+        <button className="btn btn-outline btn-block" onClick={onOrders}>Lihat Pesanan Saya</button>
+        <button className="btn btn-outline btn-block" onClick={onShop}>Kembali belanja</button>
+      </div>
+    </main>
+  );
+}
+
+// Ubah pesanan lokal (mode demo) menjadi bentuk baris tabel orders.
+function localOrderToRow(o) {
+  return {
+    id: o.id, order_code: o.id, created_at: o.date,
+    customer_name: o.buyer.name, customer_whatsapp: o.buyer.phone,
+    customer_email: o.buyer.email || '', address: o.buyer.address,
+    city: o.buyer.city, postal_code: o.buyer.postal,
+    note: [o.buyer.company ? `Perusahaan: ${o.buyer.company}` : '', o.buyer.note || ''].filter(Boolean).join(' | '),
+    items: o.items, subtotal: o.subtotal ?? o.total, shipping_cost: o.shipping,
+    discount: o.discount || 0, total: o.total, courier: o.courier,
+    payment_method: o.payment, voucher: o.voucher || null,
+    status: o.status >= 4 ? 'dibatalkan' : ORDER_STATUSES[o.status]?.id || 'menunggu_pembayaran',
+    local: true,
+  };
+}
+
+function ManageOrders({ onBack, notify, localOrders, setLocalOrders, onNavigate, onInvoice }) {
+  const [rows, setRows] = useState(null); // null = memuat
+  const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState(null);
+  const [openId, setOpenId] = useState(null);
+
+  const load = async () => {
+    if (!backendReady) { setRows(localOrders.map(localOrderToRow)); return; }
+    const { data, error: err } = await supabase
+      .from('orders')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (err) {
+      setError('Gagal memuat daftar pesanan: ' + err.message
+        + ' Bila tabel orders belum dibuat, jalankan supabase/orders.sql di SQL Editor Supabase (panduan di README).');
+      setRows([]);
+      return;
+    }
+    setRows(data);
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const changeStatus = async (row, status) => {
+    if (!backendReady) {
+      const idx = ORDER_STATUSES.findIndex((x) => x.id === status);
+      setLocalOrders((list) => list.map((o) => (o.id === row.order_code ? { ...o, status: idx } : o)));
+      setRows((list) => list.map((r) => (r.id === row.id ? { ...r, status } : r)));
+      notify(`Status pesanan ${row.order_code} diubah menjadi ${orderStatusLabel(status)} (demo)`);
+      return;
+    }
+    setBusyId(row.id);
+    setError('');
+    const { error: err } = await supabase.from('orders').update({ status }).eq('id', row.id);
+    setBusyId(null);
+    if (err) { setError('Gagal mengubah status pesanan: ' + err.message); return; }
+    setRows((list) => list.map((r) => (r.id === row.id ? { ...r, status } : r)));
+    notify(`Status pesanan ${row.order_code} diubah menjadi ${orderStatusLabel(status)}`);
+  };
+
+  const remove = async (row) => {
+    if (!window.confirm(`Hapus permanen pesanan ${row.order_code} (${row.customer_name})? Tindakan ini tidak bisa dibatalkan.`)) return;
+    if (!backendReady) {
+      setLocalOrders((list) => list.filter((o) => o.id !== row.order_code));
+      setRows((list) => list.filter((r) => r.id !== row.id));
+      notify('Pesanan dihapus (demo)');
+      return;
+    }
+    setBusyId(row.id);
+    setError('');
+    const { error: err } = await supabase.from('orders').delete().eq('id', row.id);
+    setBusyId(null);
+    if (err) { setError('Gagal menghapus pesanan: ' + err.message); return; }
+    setRows((list) => list.filter((r) => r.id !== row.id));
+    notify(`Pesanan ${row.order_code} berhasil dihapus`);
+  };
+
+  const fmtDate = (v) => {
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? String(v || '') : d.toLocaleString('id-ID');
+  };
+  const itemSummary = (items) => (Array.isArray(items) ? items : [])
+    .map((i) => `${i.name} × ${i.qty}`).join(', ');
+
+  return (
+    <main className="section narrow">
+      <h2><FaClipboardList /> Kelola Pesanan</h2>
+      {onNavigate && <AdminTabs active="manage-orders" onNavigate={onNavigate} />}
+      <p className="muted">
+        {backendReady
+          ? 'Semua pesanan pembeli yang tercatat di database, terbaru dulu. Data pembeli hanya bisa dibaca admin yang login.'
+          : 'Mode demo: backend belum tersambung, yang tampil hanya pesanan dari browser ini selama sesi berjalan. Pasang env Supabase + jalankan supabase/orders.sql agar pesanan pembeli beneran tercatat (panduan di README).'}
+      </p>
+      {error && <p className="error">{error}</p>}
+      {rows === null ? <p className="muted">Memuat daftar pesanan…</p>
+        : rows.length === 0 ? (
+          <div className="empty"><FaClipboardList /><p>Belum ada pesanan masuk. Pesanan pembeli dari checkout akan muncul di sini.</p></div>
+        ) : rows.map((row) => (
+          <article className="panel manage-row" key={row.id}>
+            <div className="order-head">
+              <div><b>{row.order_code}</b><span className="muted"> · {fmtDate(row.created_at)}</span></div>
+              <span className={row.status === 'dibatalkan' ? 'status-badge hidden-badge' : 'status-badge'}>
+                {orderStatusLabel(row.status)}
+              </span>
+            </div>
+            <div className="summary">
+              <div><span>Pembeli</span><span>{row.customer_name} ·{' '}
+                <a href={`https://wa.me/${normalizeWa(row.customer_whatsapp)}`} target="_blank" rel="noreferrer">
+                  <FaWhatsapp /> {row.customer_whatsapp}
+                </a></span></div>
+              <div><span>Barang</span><span className="order-items-summary">{itemSummary(row.items)}</span></div>
+              <div><span>Pembayaran / kurir</span><span>{row.payment_method || '-'} · {row.courier || '-'}</span></div>
+              <div className="grand"><span>Total</span><b>{rp(Number(row.total))}</b></div>
+            </div>
+            {openId === row.id && (
+              <div className="order-detail">
+                {(Array.isArray(row.items) ? row.items : []).map((i, idx) => (
+                  <div className="summary-line" key={idx}>
+                    <span>{i.name} <small className="muted">({i.variant}) × {i.qty} @ {rp(Number(i.price))}</small></span>
+                    <b>{rp(Number(i.subtotal ?? i.price * i.qty))}</b>
+                  </div>
+                ))}
+                <div className="summary">
+                  <div><span>Subtotal</span><b>{rp(Number(row.subtotal))}</b></div>
+                  {Number(row.discount) > 0 && <div><span>Diskon{row.voucher ? ` (${row.voucher})` : ''}</span><b className="green">-{rp(Number(row.discount))}</b></div>}
+                  <div><span>Ongkir</span><b>{Number(row.shipping_cost) === 0 ? 'Gratis' : rp(Number(row.shipping_cost))}</b></div>
+                  <div><span>Alamat</span><span>{row.address}{row.city ? `, ${row.city}` : ''}{row.postal_code ? ` ${row.postal_code}` : ''}</span></div>
+                  {row.customer_email && <div><span>Email</span><span>{row.customer_email}</span></div>}
+                  {row.note && <div><span>Catatan</span><span>{row.note}</span></div>}
+                </div>
+              </div>
+            )}
+            <div className="manage-actions">
+              <label className="status-select">Status
+                <select value={row.status} disabled={busyId === row.id}
+                  onChange={(e) => changeStatus(row, e.target.value)}
+                  aria-label={`Ubah status pesanan ${row.order_code}`}>
+                  {ORDER_STATUSES.map((st) => <option key={st.id} value={st.id}>{st.label}</option>)}
+                </select>
+              </label>
+              <button className="btn btn-outline btn-sm" onClick={() => setOpenId(openId === row.id ? null : row.id)}>
+                {openId === row.id ? 'Tutup detail' : 'Lihat detail'}
+              </button>
+              <button className="btn btn-outline btn-sm" onClick={() => onInvoice(row)}><FaFileInvoiceDollar /> Invoice</button>
+              <button className="btn btn-outline btn-sm danger-btn" disabled={busyId === row.id} onClick={() => remove(row)}>
+                <FaTrashAlt /> Hapus
+              </button>
+            </div>
+          </article>
+        ))}
+      <button className="btn btn-outline btn-block" onClick={onBack}>Kembali ke katalog</button>
+    </main>
+  );
+}
+
+/* ---------- Invoice resmi per pesanan ----------
+   Satu bentuk data untuk semua sumber: pesanan lokal pembeli,
+   baris tabel orders Supabase (admin), dan mode demo. */
+function rowToInvoice(row) {
+  // Perusahaan pembeli disimpan tergabung di note: "Perusahaan: X | catatan".
+  let company = '';
+  let note = row.note || '';
+  const m = note.match(/^Perusahaan:\s*([^|]+)(?:\|\s*(.*))?$/);
+  if (m) { company = m[1].trim(); note = (m[2] || '').trim(); }
+  return {
+    code: row.order_code,
+    date: row.created_at,
+    status: orderStatusLabel(row.status),
+    buyerName: row.customer_name,
+    company,
+    whatsapp: row.customer_whatsapp,
+    email: row.customer_email || '',
+    address: [row.address, row.city, row.postal_code].filter(Boolean).join(', '),
+    note,
+    items: (Array.isArray(row.items) ? row.items : []).map((i) => ({
+      name: i.name, variant: i.variant, qty: Number(i.qty) || 0,
+      price: Number(i.price) || 0,
+      subtotal: Number(i.subtotal ?? (Number(i.price) || 0) * (Number(i.qty) || 0)),
+    })),
+    subtotal: Number(row.subtotal) || 0,
+    discount: Number(row.discount) || 0,
+    voucher: row.voucher || null,
+    shipping: Number(row.shipping_cost) || 0,
+    courier: row.courier || '-',
+    total: Number(row.total) || 0,
+    payment: row.payment_method || '-',
+  };
+}
+const localOrderToInvoice = (o) => rowToInvoice(localOrderToRow(o));
+
+function Invoice({ data, onBack }) {
+  const d = new Date(data.date);
+  const dateLabel = Number.isNaN(d.getTime())
+    ? String(data.date || '-')
+    : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+  return (
+    <main className="section narrow invoice-page">
+      <div className="invoice-actions no-print">
+        <button className="btn btn-outline" onClick={onBack}>Kembali</button>
+        <button className="btn btn-green" onClick={() => window.print()}>
+          <FaPrint /> Cetak / Simpan PDF
+        </button>
+      </div>
+      <article className="invoice-doc" aria-label={`Invoice ${data.code}`}>
+        <header className="invoice-head">
+          <div className="invoice-brand">
+            <img className="invoice-logo" src={bktLogo} alt="Logo resmi BKT" />
+            <div>
+              <b>CV. Bhatara Kresna Tunggal</b>
+              <span>Instrument – Electrical Engineering and Service</span>
+              <span>Jl. Pasir Kumeli, Kota Cimahi, Jawa Barat 40511</span>
+              <span>WhatsApp resmi: +62 822-1848-5849</span>
+            </div>
+          </div>
+          <div className="invoice-title">
+            <h2>INVOICE</h2>
+            <span>No. {data.code}</span>
+            <span>Tanggal: {dateLabel}</span>
+            <span className="invoice-status">{data.status}</span>
+          </div>
+        </header>
+
+        <section className="invoice-billto">
+          <h3>Ditagihkan kepada</h3>
+          <b>{data.company || data.buyerName}</b>
+          {data.company && <span>a.n. {data.buyerName}</span>}
+          <span>WhatsApp: {data.whatsapp}</span>
+          {data.email && <span>Email: {data.email}</span>}
+          <span>{data.address}</span>
+          {data.note && <span>Catatan: {data.note}</span>}
+        </section>
+
+        <table className="invoice-table">
+          <thead>
+            <tr><th>Barang</th><th className="num">Qty</th><th className="num">Harga satuan</th><th className="num">Subtotal</th></tr>
+          </thead>
+          <tbody>
+            {data.items.map((i, idx) => (
+              <tr key={idx}>
+                <td>{i.name}{i.variant ? <small> ({i.variant})</small> : null}</td>
+                <td className="num">{i.qty}</td>
+                <td className="num">{rp(i.price)}</td>
+                <td className="num">{rp(i.subtotal)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        <div className="invoice-summary">
+          <div><span>Subtotal</span><b>{rp(data.subtotal)}</b></div>
+          {data.discount > 0 && (
+            <div><span>Diskon{data.voucher ? ` voucher ${data.voucher}` : ''}</span><b>-{rp(data.discount)}</b></div>
+          )}
+          <div><span>Ongkir ({data.courier})</span><b>{data.shipping === 0 ? 'Gratis' : rp(data.shipping)}</b></div>
+          <div className="invoice-total"><span>TOTAL</span><b>{rp(data.total)}</b></div>
+          <div><span>Metode pembayaran</span><span>{data.payment}</span></div>
+          <div><span>Status pesanan</span><span>{data.status}</span></div>
+        </div>
+
+        <footer className="invoice-foot">
+          <p>Konfirmasi pembayaran melalui WhatsApp resmi <b>+62 822-1848-5849</b> dengan menyebutkan
+            nomor invoice <b>{data.code}</b>. Barang teruji sebelum kirim.</p>
+          <p>Terima kasih atas kepercayaan Anda berbelanja di BKT Trade —
+            CV. Bhatara Kresna Tunggal, Cimahi.</p>
+        </footer>
+      </article>
+      <p className="muted small no-print">Untuk menyimpan sebagai PDF: klik "Cetak / Simpan PDF",
+        lalu pilih tujuan "Save as PDF" (di HP: menu Bagikan/Cetak pada browser).</p>
     </main>
   );
 }

@@ -164,6 +164,72 @@ dengan push — harus **Redeploy** manual dari dashboard (Langkah 5 di atas).
 Foto yang diunggah tersimpan di bucket Supabase `product-photos` dan tampil
 sebagai foto produk. Barang tanpa foto memakai visual SVG per kategori.
 
+## Pencatatan pesanan (checkout tercatat di Supabase)
+
+Pesanan pembeli sekarang tercatat di tabel `orders` Supabase. Pembeli tetap
+**tanpa login**: saat checkout selesai, pesanan otomatis tersimpan, lalu
+pembeli melihat kode pesanan + tombol **Kirim detail pesanan ke WhatsApp Admin**
+(detail pesanan terformat rapi ke nomor resmi perusahaan). Admin membaca dan
+mengelola pesanan lewat menu **Kelola Pesanan** setelah login `?admin=1`:
+daftar pesanan terbaru, detail alamat/rincian barang, ubah status
+(menunggu pembayaran → diproses → dikirim → selesai, atau dibatalkan),
+tautan WhatsApp ke pembeli, dan hapus pesanan.
+
+**Keamanan data pembeli (RLS tabel `orders`):** publik hanya boleh
+*mengirim* pesanan (INSERT) saat checkout. Publik **tidak bisa membaca,
+mengubah, atau menghapus** pesanan, jadi nama, nomor WhatsApp, dan alamat
+pembeli tidak bisa diintip siapa pun. Hanya admin yang login yang bisa
+membaca/mengubah status/menghapus pesanan.
+
+### Langkah mengaktifkan (untuk project Supabase yang sudah jalan)
+
+1. Push kode terbaru ini ke GitHub (`git add .` → commit → push), tunggu
+   Vercel deploy ulang ±1 menit. Env vars tidak berubah, tidak perlu Redeploy manual.
+2. Buka dashboard Supabase → project `bkt-trade` → **SQL Editor** → **New query**.
+3. Copy-paste seluruh isi file **`supabase/orders.sql`**, klik **Run**.
+   Harus muncul "Success. No rows returned". File ini aman dijalankan ulang.
+   (Untuk instalasi baru, isi yang sama sudah termasuk di `supabase/schema.sql`,
+   jadi cukup jalankan salah satu.)
+4. Tes checkout: buka bkt-trade.vercel.app sebagai pembeli biasa (tanpa
+   `?admin=1`), masukkan 1 barang ke keranjang, checkout sampai selesai.
+   Layar sukses harus menampilkan kode pesanan dan keterangan
+   "tercatat di sistem BKT Trade".
+5. Verifikasi sebagai admin: buka `bkt-trade.vercel.app/?admin=1`, login,
+   klik **Kelola Pesanan** — pesanan tes tadi harus muncul paling atas.
+   Coba ubah statusnya dan buka detailnya.
+6. Verifikasi di database: Supabase → **Table Editor** → tabel `orders` —
+   pesanan tes tadi ada sebagai satu baris data. Hapus pesanan tes dari menu
+   Kelola Pesanan bila tidak diperlukan.
+
+Bila layar sukses bilang pesanan **belum tercatat**, biasanya karena
+`supabase/orders.sql` belum dijalankan — pesanan tetap bisa diproses lewat
+tombol WhatsApp di layar sukses, lalu jalankan SQL-nya dan tes lagi.
+
+## Invoice resmi per pesanan
+
+Setiap pesanan punya **invoice resmi** siap cetak: kop perusahaan (logo BKT,
+CV. Bhatara Kresna Tunggal, alamat Cimahi, WhatsApp resmi), nomor invoice =
+kode pesanan, tanggal, ditagihkan kepada (nama/perusahaan, WhatsApp, email,
+alamat), tabel barang, ringkasan subtotal/diskon voucher/ongkir/TOTAL,
+metode pembayaran yang dipilih pembeli, dan status pesanan.
+
+Cara membuka invoice:
+
+- **Pembeli**: tombol **Lihat Invoice** di layar sukses checkout, atau tombol
+  **Invoice** pada tiap pesanan di halaman **Pesanan Saya**.
+- **Admin/CEO**: login `?admin=1` → menu **Kelola Pesanan** → tombol
+  **Invoice** pada pesanan yang dimaksud (untuk dicetak atau dikirim ke
+  pembeli perusahaan yang butuh dokumen resmi).
+
+Cetak / simpan PDF: klik **Cetak / Simpan PDF** di halaman invoice. Yang
+tercetak hanya dokumen invoice-nya (header, footer, dan tombol-tombol web
+disembunyikan), ukuran A4, aman dicetak hitam-putih. Untuk menyimpan sebagai
+PDF pilih tujuan **Save as PDF** pada jendela cetak browser; di HP gunakan
+menu Bagikan/Cetak pada browser lalu simpan sebagai PDF.
+
+Invoice bekerja untuk pesanan dari database Supabase, pesanan lokal pembeli,
+dan mode demo — tidak perlu SQL atau env baru, cukup push kode terbaru.
+
 ## Fitur pembeli (tanpa login)
 
 - Pencarian produk dengan saran langsung, 6 kategori industri.
@@ -172,19 +238,22 @@ sebagai foto produk. Barang tanpa foto memakai visual SVG per kategori.
 - Detail produk: varian, jumlah, spesifikasi, ulasan contoh, wishlist.
 - Keranjang (drawer) dengan voucher `BKTNEW10` (diskon 10%) dan `GRATISONGKIR`.
 - Checkout: alamat, kurir per kg (reguler/express/kargo/ambil sendiri),
-  pembayaran transfer/QRIS/COD/PO perusahaan, konfirmasi via WhatsApp resmi.
-- Pesanan saya dengan status pengiriman.
+  pembayaran transfer/QRIS/COD/PO perusahaan. Pesanan tercatat di tabel
+  `orders` Supabase (bila backend tersambung), layar sukses menampilkan kode
+  pesanan + tombol kirim detail ke WhatsApp admin.
+- Pesanan saya dengan status pengiriman + tombol kirim detail ke WhatsApp admin.
 - Chat admin dengan balasan otomatis sederhana + tautan WhatsApp resmi
   (+62 822-1848-5849, konstanta `WA_NUMBER` di `src/main.jsx`).
 - Responsif mobile-first dengan navigasi bawah.
 
 ## Catatan: yang masih tahap berikutnya
 
-- **Pesanan & pembayaran**: checkout belum terhubung ke payment gateway dan belum
-  ada tabel `orders`; pesanan tersimpan di halaman pembeli saja, konfirmasi lewat
-  WhatsApp admin. Tahap berikutnya: tabel orders + notifikasi admin + payment gateway.
+- **Pembayaran**: pesanan sudah tercatat di tabel `orders` dan dikelola admin
+  lewat menu Kelola Pesanan, tapi checkout belum terhubung ke payment gateway;
+  pembayaran dikonfirmasi manual lewat WhatsApp admin. Tahap berikutnya:
+  payment gateway + notifikasi otomatis ke admin.
 - **Ulasan produk** masih contoh.
-- **Stok** belum berkurang otomatis saat ada pesanan (admin edit manual di menu Kelola).
+- **Stok** belum berkurang otomatis saat ada pesanan (admin edit manual di menu Kelola Barang).
 - Katalog contoh lokal (array `PRODUCTS`) hanya tampil saat backend belum tersambung
   atau tabel masih kosong; setelah katalog resmi terisi, banner contoh hilang sendiri.
 
@@ -199,7 +268,8 @@ bkt-trade/
 ├── .env.example            # contoh env vars Supabase (salin jadi .env.local)
 ├── README.md               # panduan ini
 ├── supabase/
-│   ├── schema.sql          # tabel products + RLS + bucket foto (jalankan di SQL Editor)
+│   ├── schema.sql          # tabel products + orders + RLS + bucket foto (instalasi baru)
+│   ├── orders.sql          # tabel orders saja (project yang sudah jalan: jalankan ini)
 │   └── seed-contoh.sql     # opsional: isi 16 produk contoh ke database
 └── src/
     ├── main.jsx            # seluruh aplikasi (katalog contoh fallback di array PRODUCTS)
