@@ -273,6 +273,141 @@ create policy "Admin bisa menghapus pesanan"
   to authenticated
   using (true);
 
+
+-- ============================================================
+-- 5. Stok berkurang & terjual bertambah otomatis
+--    (isi yang sama dengan supabase/stock.sql)
+--    Trigger orders: pesanan baru mengurangi products.stock
+--    (tidak minus) dan menambah products.sold; pembatalan
+--    pesanan mengembalikan stok. Pembeli (anon) tetap tidak
+--    boleh mengubah products langsung — hanya lewat trigger
+--    pesanan ini (security definer, search_path terkunci).
+-- ============================================================
+
+-- ------------------------------------------------------------
+-- 1. Fungsi penyesuaian stok untuk satu pesanan
+--    p_direction = -1 : pesanan aktif   (stok -, sold +)
+--    p_direction = +1 : pesanan batal   (stok +, sold -)
+-- ------------------------------------------------------------
+create or replace function public.adjust_stock_for_order(
+  p_items jsonb,
+  p_direction integer
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  item jsonb;
+  v_product_id text;
+  v_qty integer;
+begin
+  if p_items is null or jsonb_typeof(p_items) <> 'array' then
+    return;
+  end if;
+
+  for item in select * from jsonb_array_elements(p_items)
+  loop
+    v_product_id := item ->> 'product_id';
+    -- qty harus angka positif; selain itu lewati item ini.
+    begin
+      v_qty := (item ->> 'qty')::integer;
+    exception when others then
+      continue;
+    end;
+    if v_qty is null or v_qty <= 0 then
+      continue;
+    end if;
+    -- product_id harus berbentuk uuid (produk database).
+    -- Id katalog contoh/demo (angka) atau kosong dilewati.
+    if v_product_id is null
+       or v_product_id !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then
+      continue;
+    end if;
+
+    if p_direction < 0 then
+      -- Pesanan aktif: stok berkurang (tidak minus), sold bertambah.
+      update public.products
+         set stock = greatest(stock - v_qty, 0),
+             sold  = sold + v_qty
+       where id = v_product_id::uuid;
+    else
+      -- Pesanan dibatalkan: stok kembali, sold berkurang (tidak minus).
+      update public.products
+         set stock = stock + v_qty,
+             sold  = greatest(sold - v_qty, 0)
+       where id = v_product_id::uuid;
+    end if;
+    -- Produk tidak ditemukan: update tidak menyentuh baris apa pun,
+    -- pesanan tetap tercatat. Itu disengaja.
+  end loop;
+end;
+$$;
+
+-- Fungsi ini hanya untuk trigger; jangan bisa dipanggil lewat API.
+revoke all on function public.adjust_stock_for_order(jsonb, integer)
+  from public, anon, authenticated;
+
+-- ------------------------------------------------------------
+-- 2. Trigger pesanan baru: stok berkurang, sold bertambah
+--    (kecuali pesanan langsung berstatus dibatalkan)
+-- ------------------------------------------------------------
+create or replace function public.orders_apply_stock()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if coalesce(new.status, '') <> 'dibatalkan' then
+    perform public.adjust_stock_for_order(new.items, -1);
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.orders_apply_stock()
+  from public, anon, authenticated;
+
+drop trigger if exists orders_apply_stock on public.orders;
+create trigger orders_apply_stock
+  after insert on public.orders
+  for each row execute function public.orders_apply_stock();
+
+-- ------------------------------------------------------------
+-- 3. Trigger perubahan status: batal <-> aktif
+--    Hanya transisi yang menyeberangi status 'dibatalkan'
+--    yang menyesuaikan stok, jadi tidak pernah dobel.
+-- ------------------------------------------------------------
+create or replace function public.orders_status_stock()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if coalesce(old.status, '') <> 'dibatalkan'
+     and coalesce(new.status, '') = 'dibatalkan' then
+    -- Baru dibatalkan: kembalikan stok, kurangi sold.
+    perform public.adjust_stock_for_order(new.items, 1);
+  elsif coalesce(old.status, '') = 'dibatalkan'
+     and coalesce(new.status, '') <> 'dibatalkan' then
+    -- Dibatalkan dikembalikan aktif: kurangi stok, tambah sold.
+    perform public.adjust_stock_for_order(new.items, -1);
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.orders_status_stock()
+  from public, anon, authenticated;
+
+drop trigger if exists orders_status_stock on public.orders;
+create trigger orders_status_stock
+  after update of status on public.orders
+  for each row execute function public.orders_status_stock();
+
 -- ============================================================
 -- Contoh insert 1 produk (opsional, hapus tanda -- untuk pakai):
 --

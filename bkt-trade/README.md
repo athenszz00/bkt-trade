@@ -236,6 +236,65 @@ menu Bagikan/Cetak pada browser lalu simpan sebagai PDF.
 Invoice bekerja untuk pesanan dari database Supabase, pesanan lokal pembeli,
 dan mode demo — tidak perlu SQL atau env baru, cukup push kode terbaru.
 
+## Stok berkurang & terjual bertambah otomatis
+
+Setiap pesanan yang **tercatat** di tabel `orders` otomatis mengurangi
+`products.stock` dan menambah `products.sold` sebanyak jumlah yang dibeli,
+lewat trigger database — jadi angka "Stok" dan "Terjual" di kartu produk
+selalu sesuai penjualan nyata. Stok tidak pernah minus; barang stok 0 tampil
+"Stok habis" dan tombol belinya nonaktif.
+
+- **Pembatalan**: bila admin mengubah status pesanan menjadi **Dibatalkan**
+  di menu Kelola Pesanan, stok dikembalikan dan angka terjual dikurangi lagi.
+  Bila pesanan yang dibatalkan dikembalikan ke status aktif, stok dikurangi
+  dan terjual ditambah lagi. Perubahan status berulang tidak dihitung dobel.
+- **Keamanan**: pembeli tetap tidak bisa mengubah tabel `products` langsung
+  (RLS tidak berubah). Pengurangan stok hanya terjadi lewat trigger pesanan
+  di database, hanya untuk produk yang id-nya ada di item pesanan tercatat.
+- **Mode demo** (backend belum tersambung): checkout mengurangi stok dan
+  menambah terjual pada katalog lokal sesi browser itu.
+
+### Langkah mengaktifkan (sekali saja, untuk project yang sudah jalan)
+
+1. Push kode terbaru ini ke GitHub, tunggu Vercel deploy ulang ±1 menit.
+2. Dashboard Supabase → project `bkt-trade` → **SQL Editor** → **New query**.
+3. Copy-paste seluruh isi file **`supabase/stock.sql`**, klik **Run**.
+   Harus muncul "Success. No rows returned". Aman dijalankan ulang.
+   (Instalasi baru: isi yang sama sudah termasuk di `supabase/schema.sql`
+   seksi 5.)
+4. Tes: checkout 1 barang sebagai pembeli, lalu refresh katalog — stok
+   barang itu berkurang 1 dan "Terjual" bertambah 1. Ubah status pesanan
+   tes menjadi Dibatalkan di Kelola Pesanan — stok kembali seperti semula.
+
+Catatan: pesanan yang tercatat **sebelum** `stock.sql` dijalankan tidak
+mengubah stok (trigger hanya bekerja untuk pesanan baru sesudahnya).
+
+## Asisten Chat Admin (berbasis data katalog)
+
+Fitur **Chat Admin** sekarang adalah asisten katalog yang menjawab dari data
+barang **aktual** yang sedang dimuat aplikasi (produk database Supabase bila
+tersambung): nama barang, harga, stok, dan jumlah terjual yang disebut selalu
+sesuai katalog saat itu. Contoh pertanyaan yang dipahami:
+
+- "Barang apa saja yang tersedia?" / "Lihat semua barang"
+- "Ada plat orifice?" / "Stok plat orifice berapa?" / "Harga flowmeter?"
+- "Yang paling murah apa?" / "Kategori instrumentasi ada apa saja?"
+- "Bisa kirim ke luar kota?" / "Cara bayar gimana?" / "Bisa PO perusahaan?"
+- "Minta nomor WA admin"
+
+Ada chip pertanyaan cepat dan tombol **Lihat: nama barang** pada jawaban
+yang menyebut produk (membuka detail produk). Bila barang tidak ada, asisten
+menjawab jujur dan menawarkan jalur WhatsApp resmi untuk pengadaan.
+
+Jujur soal teknologinya: ini asisten **berbasis aturan + pencocokan kata**
+terhadap data katalog (`src/chatAssistant.js`), **bukan LLM/AI eksternal**
+dan tidak memakai kunci API — jadi gratis dan jawabannya terkendali. Ia
+memperkenalkan diri sebagai asisten, bukan manusia. Peningkatan ke AI
+beneran (mis. API model bahasa) adalah tahap berikutnya bila gann/CEO mau
+menyediakan kunci API. Negosiasi, penawaran proyek, dan komplain tetap
+diarahkan ke admin manusia lewat WhatsApp resmi +62 822-1848-5849.
+
+
 ## Fitur pembeli (tanpa login)
 
 - Pencarian produk dengan saran langsung, 6 kategori industri.
@@ -248,8 +307,9 @@ dan mode demo — tidak perlu SQL atau env baru, cukup push kode terbaru.
   `orders` Supabase (bila backend tersambung), layar sukses menampilkan kode
   pesanan + tombol kirim detail ke WhatsApp admin.
 - Pesanan saya dengan status pengiriman + tombol kirim detail ke WhatsApp admin.
-- Chat admin dengan balasan otomatis sederhana + tautan WhatsApp resmi
-  (+62 822-1848-5849, konstanta `WA_NUMBER` di `src/main.jsx`).
+- Chat admin: asisten katalog berbasis data barang aktual (nama, harga,
+  stok, terjual) + chip pertanyaan cepat + tombol lihat produk + tautan
+  WhatsApp resmi (+62 822-1848-5849). Lihat bagian "Asisten Chat Admin".
 - Responsif mobile-first dengan navigasi bawah.
 
 ## Catatan: yang masih tahap berikutnya
@@ -259,7 +319,7 @@ dan mode demo — tidak perlu SQL atau env baru, cukup push kode terbaru.
   pembayaran dikonfirmasi manual lewat WhatsApp admin. Tahap berikutnya:
   payment gateway + notifikasi otomatis ke admin.
 - **Ulasan produk** masih contoh.
-- **Stok** belum berkurang otomatis saat ada pesanan (admin edit manual di menu Kelola Barang).
+- **Chat AI beneran (LLM)**: asisten chat saat ini berbasis aturan + data katalog; versi LLM butuh kunci API model (tahap berikutnya bila CEO mau).
 - Katalog contoh lokal (array `PRODUCTS`) hanya tampil saat backend belum tersambung
   atau tabel masih kosong; setelah katalog resmi terisi, banner contoh hilang sendiri.
 
@@ -276,9 +336,11 @@ bkt-trade/
 ├── supabase/
 │   ├── schema.sql          # tabel products + orders + RLS + bucket foto (instalasi baru)
 │   ├── orders.sql          # tabel orders saja (project yang sudah jalan: jalankan ini)
+│   ├── stock.sql           # trigger stok berkurang & terjual bertambah (jalankan sekali)
 │   └── seed-contoh.sql     # opsional: isi 16 produk contoh ke database
 └── src/
     ├── main.jsx            # seluruh aplikasi (katalog contoh fallback di array PRODUCTS)
+    ├── chatAssistant.js    # asisten chat berbasis data katalog aktual
     ├── supabaseClient.js   # klien Supabase dari env vars; fallback bila env kosong
     ├── styles.css          # semua styling (mobile-first)
     └── assets/             # foto produk lokal (opsional; foto admin masuk bucket Supabase)

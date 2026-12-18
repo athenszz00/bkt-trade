@@ -11,6 +11,7 @@ import {
 import './styles.css';
 import { supabase, backendReady } from './supabaseClient.js';
 import bktLogo from './assets/bkt-logo.png';
+import { answerChat, CHAT_CHIPS } from './chatAssistant.js';
 
 /* ============================================================
    BKT Trade — marketplace barang industri
@@ -291,6 +292,7 @@ export default function App() {
   };
 
   const addToCart = (product, variant, qty, openDrawer = true) => {
+    if (product.stock <= 0) { notify('Stok barang ini habis'); return; }
     setCart((c) => {
       const idx = c.findIndex((i) => i.id === product.id && i.variant === variant);
       if (idx >= 0) {
@@ -559,7 +561,22 @@ export default function App() {
         <Checkout cart={cart} byId={byId} subtotal={subtotal} weight={cartWeight}
           voucherDiscount={voucherDiscount} appliedVoucher={appliedVoucher}
           onBack={goHome}
-          onDone={(order) => { setOrders((o) => [order, ...o]); setLastOrder(order); setCart([]); setAppliedVoucher(null); setVoucher(''); setView('order-success'); window.scrollTo({ top: 0 }); }} />
+          onDone={(order) => {
+            setOrders((o) => [order, ...o]); setLastOrder(order); setCart([]); setAppliedVoucher(null); setVoucher(''); setView('order-success'); window.scrollTo({ top: 0 });
+            if (backendReady) {
+              // Trigger database sudah mengurangi stok & menambah terjual
+              // saat pesanan tercatat; muat ulang katalog agar tampil terbaru.
+              if (order.recorded) loadProducts();
+            } else {
+              // Mode demo: kurangi stok & tambah terjual katalog lokal sesi ini.
+              setProducts((list) => list.map((p) => {
+                const bought = order.items
+                  .filter((i) => String(i.product_id) === String(p.id))
+                  .reduce((sum, i) => sum + i.qty, 0);
+                return bought ? { ...p, stock: Math.max(0, p.stock - bought), sold: p.sold + bought } : p;
+              }));
+            }
+          }} />
       )}
 
       {view === 'order-success' && lastOrder && (
@@ -677,7 +694,10 @@ export default function App() {
           onCheckout={() => { setShowCart(false); setView('checkout'); window.scrollTo({ top: 0 }); }} />
       )}
 
-      {showChat && <ChatDrawer onClose={() => setShowChat(false)} />}
+      {showChat && (
+        <ChatDrawer products={products} onClose={() => setShowChat(false)}
+          onOpenProduct={(p) => { setShowChat(false); setDetail(p); }} />
+      )}
 
       {toast && <div className="toast"><FaCheckCircle /> {toast}</div>}
     </div>
@@ -751,8 +771,8 @@ function ProductDetail({ p, wished, onClose, onWish, onAdd, onBuy }) {
               </div>
             </div>
             <div className="detail-actions">
-              <button className="btn btn-outline" onClick={() => onAdd(p, variant, qty)}><FaShoppingCart /> Masukkan Keranjang</button>
-              <button className="btn btn-green" onClick={() => onBuy(p, variant, qty)}>Beli Sekarang</button>
+              <button className="btn btn-outline" disabled={p.stock <= 0} onClick={() => onAdd(p, variant, qty)}><FaShoppingCart /> {p.stock <= 0 ? 'Stok habis' : 'Masukkan Keranjang'}</button>
+              <button className="btn btn-green" disabled={p.stock <= 0} onClick={() => onBuy(p, variant, qty)}>{p.stock <= 0 ? 'Stok habis' : 'Beli Sekarang'}</button>
               <button className={wished ? 'icon-btn wished' : 'icon-btn'} onClick={onWish} aria-label="Wishlist"><FaHeart /></button>
             </div>
             <h4>Spesifikasi</h4>
@@ -1637,32 +1657,27 @@ function Invoice({ data, onBack }) {
   );
 }
 
-function ChatDrawer({ onClose }) {
+function ChatDrawer({ products, onClose, onOpenProduct }) {
+  const availableCount = products.filter((p) => p.stock > 0).length;
   const [messages, setMessages] = useState([
-    { from: 'admin', text: 'Halo, selamat datang di BKT Trade. Ada yang bisa kami bantu? Tanyakan stok, harga proyek, atau kebutuhan pengadaan.' },
+    { from: 'admin', text: `Halo, selamat datang di BKT Trade. Saya asisten katalog CV. Bhatara Kresna Tunggal — saya bisa cek barang, stok, dan harga yang tersedia saat ini (${availableCount} barang tersedia). Silakan tanya, misalnya "ada plat orifice?" atau ketik "lihat semua barang". Untuk negosiasi dan proyek, admin manusia siap lewat WhatsApp resmi.` },
   ]);
   const [input, setInput] = useState('');
   const bodyRef = useRef(null);
 
   useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }); }, [messages]);
 
-  const reply = (text) => {
-    const t = text.toLowerCase();
-    if (t.includes('stok') || t.includes('ready')) return 'Stok yang tampil di katalog adalah stok terakhir kami. Untuk memastikan unit tertentu, sebutkan nama barangnya ya, nanti kami cek di gudang Cimahi.';
-    if (t.includes('harga') || t.includes('diskon') || t.includes('proyek')) return 'Untuk pembelian proyek atau jumlah banyak ada harga khusus. Kirim daftar kebutuhannya, kami buatkan penawaran resmi.';
-    if (t.includes('kirim') || t.includes('ongkir')) return 'Kami kirim dari Cimahi ke seluruh Indonesia, termasuk kargo untuk barang berat. Ongkir dihitung per kg saat checkout.';
-    if (t.includes('po') || t.includes('invoice')) return 'Bisa PO perusahaan dengan invoice lengkap. Pilih metode "PO perusahaan" saat checkout, tim kami akan menghubungi untuk verifikasi.';
-    return 'Terima kasih, pesan Anda kami terima. Admin akan membalas pada jam kerja. Untuk respons lebih cepat, lanjutkan lewat WhatsApp ya.';
-  };
-
-  const send = (e) => {
-    e.preventDefault();
-    const text = input.trim();
+  const ask = (raw) => {
+    const text = String(raw || '').trim();
     if (!text) return;
     setMessages((m) => [...m, { from: 'me', text }]);
     setInput('');
-    setTimeout(() => setMessages((m) => [...m, { from: 'admin', text: reply(text) }]), 700);
+    // Jawaban dihitung dari data katalog aktual yang sedang dimuat.
+    const ans = answerChat(text, products);
+    setTimeout(() => setMessages((m) => [...m, { from: 'admin', ...ans }]), 450);
   };
+
+  const send = (e) => { e.preventDefault(); ask(input); };
 
   return (
     <div className="overlay" onClick={onClose}>
@@ -1670,14 +1685,44 @@ function ChatDrawer({ onClose }) {
         <div className="drawer-head"><h3><FaComments /> Chat Admin BKT Trade</h3>
           <button className="icon-btn" onClick={onClose} aria-label="Tutup"><FaTimes /></button></div>
         <div className="chat-body" ref={bodyRef}>
-          {messages.map((m, i) => <div key={i} className={m.from === 'me' ? 'bubble me' : 'bubble admin'}>{m.text}</div>)}
+          {messages.map((m, i) => (
+            <div key={i} className={m.from === 'me' ? 'bubble me' : 'bubble admin'}>
+              <span className="bubble-text">{m.text}</span>
+              {m.productIds?.length > 0 && (
+                <span className="bubble-actions">
+                  {m.productIds.map((id) => {
+                    const p = products.find((x) => x.id === id);
+                    if (!p) return null;
+                    return (
+                      <button key={id} className="bubble-product-btn" onClick={() => onOpenProduct(p)}>
+                        Lihat: {p.name.length > 44 ? p.name.slice(0, 44) + '…' : p.name}
+                      </button>
+                    );
+                  })}
+                </span>
+              )}
+              {m.wa && (
+                <span className="bubble-actions">
+                  <a className="bubble-wa-btn" href={`https://wa.me/${WA_NUMBER}?text=${encodeURIComponent('Halo BKT Trade, saya ingin bertanya tentang barang di katalog.')}`}
+                    target="_blank" rel="noreferrer">
+                    <FaWhatsapp /> Chat WhatsApp Admin
+                  </a>
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+        <div className="chat-chips" aria-label="Pertanyaan cepat">
+          {CHAT_CHIPS.map((chip) => (
+            <button key={chip} onClick={() => ask(chip)}>{chip}</button>
+          ))}
         </div>
         <a className="wa-link" href={`https://wa.me/${WA_NUMBER}?text=${encodeURIComponent('Halo BKT Trade, saya ingin bertanya tentang barang di katalog.')}`}
           target="_blank" rel="noreferrer">
           <FaWhatsapp /> Lanjut ke WhatsApp resmi
         </a>
         <form className="chat-input" onSubmit={send}>
-          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Tulis pesan…" aria-label="Tulis pesan" />
+          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Tanya barang, stok, harga…" aria-label="Tulis pesan" />
           <button className="btn btn-green" type="submit" aria-label="Kirim"><FaPaperPlane /></button>
         </form>
       </aside>
